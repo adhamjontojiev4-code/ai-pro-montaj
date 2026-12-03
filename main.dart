@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 
 void main() => runApp(const AIProMontajApp());
@@ -49,11 +49,12 @@ class _StudioHomePageState extends State<StudioHomePage> {
   }
 
   Future<void> _pickVideo() async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.video);
-    if (result != null && result.files.single.path != null) {
+    final picker = ImagePicker();
+    final video = await picker.pickVideo(source: ImageSource.gallery);
+    if (video != null) {
       setState(() {
-        _videoPath = result.files.single.path;
-        _videoName = result.files.single.name;
+        _videoPath = video.path;
+        _videoName = video.name;
         _statusText = 'Video tanlandi: $_videoName';
       });
     }

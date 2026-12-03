@@ -37,10 +37,16 @@ class _StudioHomePageState extends State<StudioHomePage> {
   final TextEditingController _apiController = TextEditingController();
   String? _videoPath;
   String? _videoName;
-  String _selectedFormat = '16:9 (YouTube Long)';
+  bool _isShorts = false;
   bool _isLoading = false;
   String _statusText = 'Tayyor. Video tanlang va montajni boshlang.';
   String _reportText = '';
+
+  @override
+  void dispose() {
+    _apiController.dispose();
+    super.dispose();
+  }
 
   Future<void> _pickVideo() async {
     final result = await FilePicker.platform.pickFiles(type: FileType.video);
@@ -69,6 +75,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     try {
       final file = File(_videoPath!);
       final sizeMb = (await file.length()) / (1024 * 1024);
+      final formatName = _isShorts ? '9:16 (YouTube Shorts)' : '16:9 (YouTube Long)';
 
       final uri = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey',
@@ -76,7 +83,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
 
       final prompt = '''
 Sen millionlik YouTube kanallari uchun ishlaydigan TOP Pro-Montajyor va Retention ekspertisan.
-Foydalanuvchi "$_videoName" (${sizeMb.toStringAsFixed(1)} MB) videosini "$_selectedFormat" formatida montaj qilmoqchi.
+Foydalanuvchi "$_videoName" (${sizeMb.toStringAsFixed(1)} MB) videosini "$formatName" formatida montaj qilmoqchi.
 O'zbek tilida aniq, professional montaj rejasi tuzib ber:
 1. Birinchi 3 soniya (Hook) qanday bo'lishi kerak.
 2. Qanday kesish (Jump-cut), Speed-Ramp va Impact Zoom/Flash effektlari qo'llanishi kerak.
@@ -140,20 +147,32 @@ O'zbek tilida aniq, professional montaj rejasi tuzib ber:
               ),
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              value: _selectedFormat,
-              dropdownColor: const Color(0xFF1A1E26),
-              decoration: InputDecoration(
-                labelText: '📐 Video Formati',
-                filled: true,
-                fillColor: const Color(0xFF1A1E26),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              items: const [
-                DropdownMenuItem(value: '16:9 (YouTube Long)', child: Text('16:9 (YouTube Long)')),
-                DropdownMenuItem(value: '9:16 (YouTube Shorts)', child: Text('9:16 (YouTube Shorts)')),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => setState(() => _isShorts = false),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: !_isShorts ? const Color(0xFFFFB300) : const Color(0xFF252A34),
+                      foregroundColor: !_isShorts ? Colors.black : Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: const Text('16:9 Long', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => setState(() => _isShorts = true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _isShorts ? const Color(0xFFFFB300) : const Color(0xFF252A34),
+                      foregroundColor: _isShorts ? Colors.black : Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: const Text('9:16 Shorts', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
               ],
-              onChanged: (v) => setState(() => _selectedFormat = v!),
             ),
             const SizedBox(height: 16),
             ElevatedButton.icon(
@@ -175,7 +194,11 @@ O'zbek tilida aniq, professional montaj rejasi tuzib ber:
                 foregroundColor: Colors.black,
               ),
               child: _isLoading
-                  ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2.5))
+                  ? const SizedBox(
+                      height: 22,
+                      width: 22,
+                      child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2.5),
+                    )
                   : const Text('🚀 PRO MONTAJNI BOSHLASH', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ),
             const SizedBox(height: 16),
@@ -187,7 +210,7 @@ O'zbek tilida aniq, professional montaj rejasi tuzib ber:
                 decoration: BoxDecoration(
                   color: const Color(0xFF1A1E26),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.amber.withOpacity(0.4)),
+                  border: Border.all(color: const Color.fromRGBO(255, 193, 7, 0.4)),
                 ),
                 child: Text(_reportText, style: const TextStyle(fontSize: 14, height: 1.5)),
               ),

@@ -27,7 +27,7 @@ jobs:
           flutter create --org com.adham.aimontaj --project-name ai_pro_montaj app
           cp main.dart app/lib/main.dart
           cd app
-          flutter pub add file_picker http
+          flutter pub add image_picker http
           flutter build apk --release
 
       - name: Upload APK

@@ -1,9 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:gal/gal.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
@@ -15,7 +19,7 @@ class AIProMontajApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AI Pro Studio v2.5',
+      title: 'AI Pro Studio v3.0',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF0A0B0E),
@@ -45,6 +49,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
   String? _videoName;
   bool _isShorts = true;
   bool _isLoading = false;
+  bool _isExporting = false;
   bool _isApiSaved = false;
   int _activeTab = 0;
 
@@ -199,6 +204,83 @@ class _StudioHomePageState extends State<StudioHomePage> {
     return '$m:$s';
   }
 
+  String _buildAtempoFilter(double speed) {
+    if (speed < 0.5) {
+      return 'atempo=0.5,atempo=${(speed / 0.5).toStringAsFixed(2)}';
+    } else if (speed > 2.0) {
+      return 'atempo=2.0,atempo=${(speed / 2.0).toStringAsFixed(2)}';
+    }
+    return 'atempo=${speed.toStringAsFixed(2)}';
+  }
+
+  Future<void> _exportVideo() async {
+    if (_videoPath == null) {
+      setState(() => _statusText = '❌ Eksport qilish uchun avval video tanlang!');
+      return;
+    }
+
+    setState(() {
+      _isExporting = true;
+      _statusText = '⚙️ FFmpeg videoni montaj qilmoqda (biroz kuting)...';
+    });
+
+    try {
+      final dir = await getTemporaryDirectory();
+      final outPath = '${dir.path}/AI_Pro_${DateTime.now().millisecondsSinceEpoch}.mp4';
+
+      final startSec = (_trimRange.start / 1000.0).toStringAsFixed(2);
+      final durationSec = ((_trimRange.end - _trimRange.start) / 1000.0).toStringAsFixed(2);
+
+      final List<String> vFilters = [];
+      if (_speed != 1.0) {
+        vFilters.add('setpts=PTS/${_speed.toStringAsFixed(2)}');
+      }
+      if (_selectedFilter == 'HDR Pro') {
+        vFilters.add('eq=contrast=1.2:saturation=1.3');
+      } else if (_selectedFilter == 'Phonk Neon') {
+        vFilters.add('eq=contrast=1.25:saturation=1.5:gamma_b=1.2');
+      } else if (_selectedFilter == 'Qora-oq') {
+        vFilters.add('hue=s=0');
+      } else if (_selectedFilter == 'Issiq (Warm)') {
+        vFilters.add('eq=gamma_r=1.15:gamma_b=0.85');
+      } else if (_selectedFilter == 'Sovuq (Cold)') {
+        vFilters.add('eq=gamma_b=1.2:gamma_r=0.85');
+      }
+
+      final vfArg = vFilters.isNotEmpty ? '-vf "${vFilters.join(',')}"' : '';
+      final afArg = _speed != 1.0 ? '-af "${_buildAtempoFilter(_speed)}"' : '';
+
+      final cmd = '-y -ss $startSec -t $durationSec -i "$_videoPath" $vfArg $afArg -q:v 4 "$outPath"';
+
+      final session = await FFmpegKit.execute(cmd);
+      final returnCode = await session.getReturnCode();
+
+      if (ReturnCode.isSuccess(returnCode)) {
+        await Gal.putVideo(outPath);
+        setState(() {
+          _statusText = '✅ TAYYOR! Montaj qilingan video Galereyaga saqlandi!';
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('🎉 Video Galereyaga saqlandi!'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      } else {
+        final logs = await session.getOutput();
+        setState(() {
+          _statusText = '❌ FFmpeg xatoligi yuz berdi. Log: ${logs?.substring(0, logs.length > 150 ? 150 : logs.length)}';
+        });
+      }
+    } catch (e) {
+      setState(() => _statusText = '❌ Eksport xatoligi: $e');
+    } finally {
+      setState(() => _isExporting = false);
+    }
+  }
+
   Future<void> _startAnalysis() async {
     final apiKey = _apiController.text.trim();
     if (apiKey.isEmpty) {
@@ -322,8 +404,8 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
         title: const Row(
           children: [
             Icon(Icons.movie_filter, color: Color(0xFF00E5FF)),
-            SizedBox(width: 8),
-            Text('AI Pro Studio v2.5', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+            SizedBox(width: 6),
+            Text('Studio v3.0', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           ],
         ),
         actions: [
@@ -333,16 +415,29 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
             tooltip: 'API Kalit',
           ),
           Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ElevatedButton(
+              onPressed: (_isLoading || _isExporting) ? null : _startAnalysis,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF1F2430),
+                foregroundColor: const Color(0xFF00E5FF),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+              ),
+              child: const Text('AI', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ),
+          Padding(
             padding: const EdgeInsets.only(right: 10),
             child: ElevatedButton(
-              onPressed: _isLoading ? null : _startAnalysis,
+              onPressed: (_isLoading || _isExporting) ? null : _exportVideo,
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF00E5FF),
                 foregroundColor: Colors.black,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
               ),
-              child: const Text('AI MONTAJ', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text('EXPORT', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
           ),
         ],
@@ -350,7 +445,7 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
       body: Column(
         children: [
           Container(
-            height: 220,
+            height: 215,
             width: double.infinity,
             color: Colors.black,
             child: hasVideo
@@ -513,7 +608,7 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
                       onChanged: _setSpeed,
                     ),
                   ] else if (_activeTab == 1) ...[
-                    const Text('🎨 Jonli Rang Filtrlari', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('🎨 Jonli Rang Filtrlari (Eksportda ishlaydi)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -530,7 +625,7 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
                       }).toList(),
                     ),
                     const SizedBox(height: 14),
-                    const Text('✨ Effektlar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('✨ Effektlar (AI rejasi uchun)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
@@ -585,7 +680,7 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
                     ),
                   ],
                   const SizedBox(height: 14),
-                  if (_isLoading)
+                  if (_isLoading || _isExporting)
                     const Center(child: CircularProgressIndicator(color: Color(0xFF00E5FF)))
                   else
                     Text(_statusText, style: const TextStyle(color: Colors.amberAccent, fontSize: 13)),

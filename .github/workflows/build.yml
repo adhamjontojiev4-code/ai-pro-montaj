@@ -28,7 +28,13 @@ jobs:
           cp main.dart app/lib/main.dart
           cd app
           sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
-          flutter pub add image_picker http shared_preferences video_player
+          if [ -f android/app/build.gradle.kts ]; then
+            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/' android/app/build.gradle.kts
+          fi
+          if [ -f android/app/build.gradle ]; then
+            sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle
+          fi
+          flutter pub add image_picker http shared_preferences video_player ffmpeg_kit_flutter_new path_provider gal
           flutter build apk --release
 
       - name: Upload APK

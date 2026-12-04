@@ -34,7 +34,7 @@ jobs:
           if [ -f android/app/build.gradle ]; then
             sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle
           fi
-          flutter pub add image_picker file_picker http shared_preferences video_player ffmpeg_kit_flutter_new path_provider gal
+          flutter pub add image_picker http shared_preferences video_player ffmpeg_kit_flutter_new path_provider gal
           flutter build apk --release
 
       - name: Upload APK

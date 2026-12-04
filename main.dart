@@ -141,13 +141,14 @@ class _StudioHomePageState extends State<StudioHomePage> {
 
   Future<void> _saveApiKey() async {
     final key = _apiController.text.trim();
-    if (key.isEmpty) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('gemini_api_key', key);
-    setState(() {
-      _isApiSaved = true;
-      _statusText = 'API kalit xotirada saqlandi!';
-    });
+    if (key.isNotEmpty) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('gemini_api_key', key);
+      setState(() {
+        _isApiSaved = true;
+        _statusText = 'API kalit xotirada saqlandi!';
+      });
+    }
   }
 
   @override
@@ -248,153 +249,133 @@ class _StudioHomePageState extends State<StudioHomePage> {
     if (apiKey.isEmpty) {
       setState(() => _statusText = 'Avval tepadagi kalit tugmasidan API kalitni saqlang!');
       _showApiDialog();
-      return;
-    }
-    if (_videoPath == null) {
+    } else if (_videoPath == null) {
       setState(() => _statusText = 'Avval galereyadan video tanlang!');
-      return;
-    }
+    } else {
+      setState(() {
+        _isBusy = true;
+        _statusText = '1/3: AI Agent 6 ta kadrni kozdan kechirmoqda...';
+        _reportText = '';
+        _aiSegments = [];
+      });
 
-    setState(() {
-      _isBusy = true;
-      _statusText = '1/3: AI Agent 6 ta kadrni kozdan kechirmoqda...';
-      _reportText = '';
-      _aiSegments = [];
-    });
+      try {
+        final frameParts = await _extractFramesForAI();
+        setState(() => _statusText = '2/3: AI Agent Jump-Cut va Pro+ effektlarni tanlamoqda...');
 
-    try {
-      final frameParts = await _extractFramesForAI();
-      setState(() => _statusText = '2/3: AI Agent Jump-Cut va Pro+ effektlarni tanlamoqda...');
+        final totalSec = (_videoDuration / 1000.0).toStringAsFixed(1);
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey',
+        );
 
-      final totalSec = (_videoDuration / 1000.0).toStringAsFixed(1);
-      final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey',
-      );
+        final prompt =
+            'Sen YouTube Shorts/Reels da millionlik videolar yasaydigan SUPER PRO+ AI Montajyor Agentsan. '
+            'Senga $totalSec soniyalik videoning 6 ta kadri yuborildi. Shablon: $_selectedTemplate. '
+            'Videoning zerikarli joylarini olib tashlab, eng qiziq 2 yoki 3 ta qismini (Jump-Cut) tanla va FAQAT JSON formatida javob ber: '
+            '{"segments":[{"start":0.0,"end":4.0},{"start":6.0,"end":12.0}],"speed":1.15,"filter":"HDR Pro","pro_zoom":true,"vignette":true,"viral_title":"Qisqa sarlavha","summary":"Uzbek tilida tahlil"} '
+            'Qoidalar: segments ichida 1-3 ta qism (0 dan $totalSec gacha, start < end, kamida 2 soniya). '
+            'filter faqat: Original, HDR Pro, Phonk Neon, Cinematic, Qora-oq, Issiq (Warm), Sovuq (Cold). speed 0.85 dan 1.45 gacha.';
 
-      final prompt = '''
-Sen YouTube Shorts/Reels da millionlik videolar yasaydigan SUPER PRO+ AI Montajyor Agentsan.
-Senga "$totalSec" soniyalik videoning 6 ta kadri yuborildi.
-Shablon: "$_selectedTemplate".
+        final List> requestParts = [
+          {'text': prompt},
+          ...frameParts,
+        ];
 
-Videoning zerikarli joylarini olib tashlab, eng qiziq 2 yoki 3 ta qismini (Jump-Cut) tanla va FAQAT mana bu JSON formatida javob ber:
-{
-  "segments": [
-    {"start": 0.0, "end": 4.0},
-    {"start": 6.0, "end": 12.0}
-  ],
-  "speed": 1.15,
-  "filter": "HDR Pro",
-  "pro_zoom": true,
-  "vignette": true,
-  "viral_title": "Qisqa viral sarlavha",
-  "summary": "Uzbek tilida nima korganing va qanday Jump-Cut montaj qilganing haqida tahlil"
-}
-Qoidalar:
-- "segments" ichida 1 dan 3 tagacha qism bolsin, har biri 0 dan $totalSec gacha (start < end, kamida 2 soniya).
-- "filter" faqat shulardan biri: "Original", "HDR Pro", "Phonk Neon", "Cinematic", "Qora-oq", "Issiq (Warm)", "Sovuq (Cold)".
-- "speed" 0.85 dan 1.45 gacha.
-''';
+        final response = await http.post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'contents': [
+              {'parts': requestParts}
+            ]
+          }),
+        );
 
-      final List> allParts = [
-        {'text': prompt},
-        ...frameParts,
-      ];
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body);
+          final String rawText = data['candidates']?[0]?['content']?['parts']?[0]?['text'] ?? '';
+          final startIdx = rawText.indexOf('{');
+          final endIdx = rawText.lastIndexOf('}');
 
-      final response = await http.post(
-        uri,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'contents': [
-            {'parts': allParts}
-          ]
-        }),
-      );
+          if (startIdx != -1 && endIdx != -1 && endIdx > startIdx) {
+            final jsonStr = rawText.substring(startIdx, endIdx + 1);
+            final plan = jsonDecode(jsonStr);
 
-      if (response.statusCode != 200) {
-        setState(() => _statusText = 'AI Xatolik (${response.statusCode}): ${response.body}');
-        return;
-      }
-
-      final data = jsonDecode(response.body);
-      String rawText = data['candidates']?[0]?['content']?['parts']?[0]?['text'] ?? '';
-
-      final startIdx = rawText.indexOf('{');
-      final endIdx = rawText.lastIndexOf('}');
-      if (startIdx != -1 && endIdx != -1 && endIdx > startIdx) {
-        final jsonStr = rawText.substring(startIdx, endIdx + 1);
-        final plan = jsonDecode(jsonStr);
-
-        final maxSec = _videoDuration / 1000.0;
-        final List<ClipSegment> parsedSegments = [];
-        if (plan['segments'] is List) {
-          for (final seg in plan['segments']) {
-            if (seg is Map && seg['start'] is num && seg['end'] is num) {
-              double s = (seg['start'] as num).toDouble().clamp(0.0, maxSec);
-              double e = (seg['end'] as num).toDouble().clamp(0.0, maxSec);
-              if (e - s >= 1.0) {
-                parsedSegments.add(ClipSegment(s, e));
+            final maxSec = _videoDuration / 1000.0;
+            final List<ClipSegment> parsedSegments = [];
+            if (plan['segments'] is List) {
+              for (final seg in plan['segments']) {
+                if (seg is Map && seg['start'] is num && seg['end'] is num) {
+                  final double s = (seg['start'] as num).toDouble().clamp(0.0, maxSec);
+                  final double e = (seg['end'] as num).toDouble().clamp(0.0, maxSec);
+                  if (e - s >= 1.0) {
+                    parsedSegments.add(ClipSegment(s, e));
+                  }
+                }
               }
             }
+            if (parsedSegments.isEmpty) {
+              parsedSegments.add(ClipSegment(0.0, maxSec));
+            }
+
+            double spd = (plan['speed'] is num) ? (plan['speed'] as num).toDouble() : 1.15;
+            spd = spd.clamp(0.5, 2.5);
+            String flt = plan['filter']?.toString() ?? 'HDR Pro';
+            if (!_filters.containsKey(flt)) flt = 'HDR Pro';
+            final bool zoom = plan['pro_zoom'] == true;
+            final bool vig = plan['vignette'] == true;
+            final String title = plan['viral_title']?.toString() ?? '';
+            final String summary = plan['summary']?.toString() ?? 'AI Agent tahlili tayyor.';
+
+            await _setSpeed(spd);
+            final segDesc = parsedSegments
+                .map((e) => '${_formatMs(e.start * 1000)} - ${_formatMs(e.end * 1000)}')
+                .join(' + ');
+
+            setState(() {
+              _aiSegments = parsedSegments;
+              _selectedFilter = flt;
+              _proSharpenZoom = zoom;
+              _vignetteOn = vig;
+              _reportText = 'Viral Sarlavha: $title\n\n'
+                  'AI Agent Tahlili:\n$summary\n\n'
+                  'Jump-Cut Bolaklar: $segDesc\n'
+                  'Tezlik: ${spd.toStringAsFixed(2)}x | Filtr: $flt\n'
+                  'Zoom+Sharpen: ${zoom ? "ON" : "OFF"} | Vignette: ${vig ? "ON" : "OFF"}';
+              _statusText = '3/3: FFmpeg Jump-Cut + Effektlarni yigmoqda...';
+            });
+
+            await _exportVideoInternal(useAiSegments: true);
+          } else {
+            setState(() {
+              _statusText = 'AI javobi olindi (qolda EXPORT bosing).';
+              _reportText = rawText;
+            });
           }
+        } else {
+          setState(() => _statusText = 'AI Xatolik (${response.statusCode}): ${response.body}');
         }
-        if (parsedSegments.isEmpty) {
-          parsedSegments.add(ClipSegment(0.0, maxSec));
-        }
-
-        double spd = (plan['speed'] is num) ? (plan['speed'] as num).toDouble() : 1.15;
-        spd = spd.clamp(0.5, 2.5);
-        String flt = plan['filter']?.toString() ?? 'HDR Pro';
-        if (!_filters.containsKey(flt)) flt = 'HDR Pro';
-        bool zoom = plan['pro_zoom'] == true;
-        bool vig = plan['vignette'] == true;
-        String title = plan['viral_title']?.toString() ?? '';
-        String summary = plan['summary']?.toString() ?? 'AI Agent tahlili tayyor.';
-
-        await _setSpeed(spd);
-        final segDesc = parsedSegments
-            .map((e) => '${_formatMs(e.start * 1000)} - ${_formatMs(e.end * 1000)}')
-            .join(' + ');
-
-        setState(() {
-          _aiSegments = parsedSegments;
-          _selectedFilter = flt;
-          _proSharpenZoom = zoom;
-          _vignetteOn = vig;
-          _reportText = 'Viral Sarlavha: $title\n\n'
-              'AI Agent Tahlili:\n$summary\n\n'
-              'Jump-Cut Bolaklar: $segDesc\n'
-              'Tezlik: ${spd.toStringAsFixed(2)}x | Filtr: $flt\n'
-              'Zoom+Sharpen: ${zoom ? "ON" : "OFF"} | Vignette: ${vig ? "ON" : "OFF"}';
-        });
-
-        setState(() => _statusText = '3/3: FFmpeg Jump-Cut + Effektlarni yigmoqda...');
-        await _exportVideoInternal(useAiSegments: true);
-      } else {
-        setState(() {
-          _statusText = 'AI javobi olindi (qolda EXPORT bosing).';
-          _reportText = rawText;
-        });
+      } catch (e) {
+        setState(() => _statusText = 'Xatolik: $e');
+      } finally {
+        setState(() => _isBusy = false);
       }
-    } catch (e) {
-      setState(() => _statusText = 'Xatolik: $e');
-    } finally {
-      setState(() => _isBusy = false);
     }
   }
 
   Future<void> _exportVideo() async {
     if (_videoPath == null) {
       setState(() => _statusText = 'Eksport qilish uchun avval video tanlang!');
-      return;
-    }
-    setState(() {
-      _isBusy = true;
-      _statusText = 'FFmpeg Pro+ montajni yigmoqda...';
-    });
-    try {
-      await _exportVideoInternal(useAiSegments: false);
-    } finally {
-      setState(() => _isBusy = false);
+    } else {
+      setState(() {
+        _isBusy = true;
+        _statusText = 'FFmpeg Pro+ montajni yigmoqda...';
+      });
+      try {
+        await _exportVideoInternal(useAiSegments: false);
+      } finally {
+        setState(() => _isBusy = false);
+      }
     }
   }
 
@@ -440,16 +421,17 @@ Qoidalar:
           ? _aiSegments
           : [ClipSegment(_trimRange.start / 1000.0, _trimRange.end / 1000.0)];
 
-      String finalPath;
+      String? finalPath;
       if (segments.length == 1) {
-        finalPath = '${dir.path}/v8_single_$ts.mp4';
+        final outSingle = '${dir.path}/v8_single_$ts.mp4';
         final s = segments[0].start.toStringAsFixed(2);
         final d = (segments[0].end - segments[0].start).toStringAsFixed(2);
-        final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$finalPath"';
+        final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$outSingle"';
         final session = await FFmpegKit.execute(cmd);
-        if (!ReturnCode.isSuccess(await session.getReturnCode())) {
+        if (ReturnCode.isSuccess(await session.getReturnCode())) {
+          finalPath = outSingle;
+        } else {
           setState(() => _statusText = 'FFmpeg xatoligi yuz berdi.');
-          return;
         }
       } else {
         final List<String> segFiles = [];
@@ -465,31 +447,34 @@ Qoidalar:
         }
         if (segFiles.isEmpty) {
           setState(() => _statusText = 'Jump-Cut bolaklarini yigishda xatolik.');
-          return;
-        }
-        final listFile = File('${dir.path}/v8_list_$ts.txt');
-        await listFile.writeAsString(segFiles.join('\n'));
-        finalPath = '${dir.path}/v8_concat_$ts.mp4';
-        final concatSession = await FFmpegKit.execute(
-          '-y -f concat -safe 0 -i "${listFile.path}" -c copy "$finalPath"',
-        );
-        if (!ReturnCode.isSuccess(await concatSession.getReturnCode())) {
-          setState(() => _statusText = 'Bolaklarni ulashda xatolik.');
-          return;
+        } else {
+          final listFile = File('${dir.path}/v8_list_$ts.txt');
+          await listFile.writeAsString(segFiles.join('\n'));
+          final outConcat = '${dir.path}/v8_concat_$ts.mp4';
+          final concatSession = await FFmpegKit.execute(
+            '-y -f concat -safe 0 -i "${listFile.path}" -c copy "$outConcat"',
+          );
+          if (ReturnCode.isSuccess(await concatSession.getReturnCode())) {
+            finalPath = outConcat;
+          } else {
+            setState(() => _statusText = 'Bolaklarni ulashda xatolik.');
+          }
         }
       }
 
-      await Gal.putVideo(finalPath);
-      setState(() {
-        _statusText = 'TAYYOR! v8.0 Pro+ video Galereyaga saqlandi!';
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Super Pro+ video Galereyaga saqlandi!'),
-            backgroundColor: Colors.green,
-          ),
-        );
+      if (finalPath != null) {
+        await Gal.putVideo(finalPath);
+        setState(() {
+          _statusText = 'TAYYOR! v8.0 Pro+ video Galereyaga saqlandi!';
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Super Pro+ video Galereyaga saqlandi!'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
       }
     } catch (e) {
       setState(() => _statusText = 'Eksport xatoligi: $e');

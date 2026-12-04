@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
@@ -48,8 +47,6 @@ class _StudioHomePageState extends State<StudioHomePage> {
 
   String? _videoPath;
   String? _videoName;
-  String? _musicPath;
-  String? _musicName;
 
   bool _isShorts = true;
   bool _isBusy = false;
@@ -187,17 +184,6 @@ class _StudioHomePageState extends State<StudioHomePage> {
         _trimRange = RangeValues(0.0, safeDur);
         _aiSegments = [];
         _statusText = '📹 Video yuklandi: $_videoName';
-      });
-    }
-  }
-
-  Future<void> _pickMusic() async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.audio);
-    if (result != null && result.files.single.path != null) {
-      setState(() {
-        _musicPath = result.files.single.path;
-        _musicName = result.files.single.name;
-        _statusText = '🎵 Musiqa qo\'shildi: $_musicName';
       });
     }
   }
@@ -372,11 +358,10 @@ Qoidalar:
               '🧠 AI Agent Tahlili:\n$summary\n\n'
               '✂️ Jump-Cut Bo\'laklar: $segDesc\n'
               '⚡ Tezlik: ${spd.toStringAsFixed(2)}x | 🎨 Filtr: $flt\n'
-              '🔍 Zoom+Sharpen: ${zoom ? "ON" : "OFF"} | 🎞️ Vignette: ${vig ? "ON" : "OFF"}\n'
-              '🎵 Musiqa: ${_musicName ?? "Original ovoz"}';
+              '🔍 Zoom+Sharpen: ${zoom ? "ON" : "OFF"} | 🎞️ Vignette: ${vig ? "ON" : "OFF"}';
         });
 
-        setState(() => _statusText = '⚙️ 3/3: FFmpeg Jump-Cut + Effektlar + Musiqani yig\'moqda...');
+        setState(() => _statusText = '⚙️ 3/3: FFmpeg Jump-Cut + Effektlarni yig\'moqda...');
         await _exportVideoInternal(useAiSegments: true);
       } else {
         setState(() {
@@ -454,12 +439,12 @@ Qoidalar:
               }
             ];
 
-      String combinedPath;
+      String finalPath;
       if (segments.length == 1) {
-        combinedPath = '${dir.path}/v8_single_$ts.mp4';
+        finalPath = '${dir.path}/v8_single_$ts.mp4';
         final s = segments[0]['start']!.toStringAsFixed(2);
         final d = (segments[0]['end']! - segments[0]['start']!).toStringAsFixed(2);
-        final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$combinedPath"';
+        final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$finalPath"';
         final session = await FFmpegKit.execute(cmd);
         if (!ReturnCode.isSuccess(await session.getReturnCode())) {
           setState(() => _statusText = '❌ FFmpeg xatoligi yuz berdi.');
@@ -483,24 +468,13 @@ Qoidalar:
         }
         final listFile = File('${dir.path}/v8_list_$ts.txt');
         await listFile.writeAsString(segFiles.join('\n'));
-        combinedPath = '${dir.path}/v8_concat_$ts.mp4';
+        finalPath = '${dir.path}/v8_concat_$ts.mp4';
         final concatSession = await FFmpegKit.execute(
-          '-y -f concat -safe 0 -i "${listFile.path}" -c copy "$combinedPath"',
+          '-y -f concat -safe 0 -i "${listFile.path}" -c copy "$finalPath"',
         );
         if (!ReturnCode.isSuccess(await concatSession.getReturnCode())) {
           setState(() => _statusText = '❌ Bo\'laklarni ulashda xatolik.');
           return;
-        }
-      }
-
-      String finalPath = combinedPath;
-      if (_musicPath != null) {
-        finalPath = '${dir.path}/v8_music_$ts.mp4';
-        final musicSession = await FFmpegKit.execute(
-          '-y -i "$combinedPath" -i "$_musicPath" -map 0:v:0 -map 1:a:0 -c:v copy -shortest "$finalPath"',
-        );
-        if (!ReturnCode.isSuccess(await musicSession.getReturnCode())) {
-          finalPath = combinedPath;
         }
       }
 
@@ -792,29 +766,8 @@ Qoidalar:
                       }).toList(),
                     ),
                   ] else if (_activeTab == 2) ...[
-                    const Text('🎵 Fon Musiqasi (Phonk / MP3)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('🔤 Matn (Preview)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
-                    ElevatedButton.icon(
-                      onPressed: _pickMusic,
-                      icon: const Icon(Icons.music_note),
-                      label: Text(_musicName ?? 'Telefondan musiqa (MP3) tanlash'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF1A1E29),
-                        foregroundColor: const Color(0xFF00E5FF),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                    ),
-                    if (_musicPath != null)
-                      TextButton(
-                        onPressed: () => setState(() {
-                          _musicPath = null;
-                          _musicName = null;
-                        }),
-                        child: const Text('Musiqani olib tashlash', style: TextStyle(color: Colors.redAccent)),
-                      ),
-                    const SizedBox(height: 12),
-                    const Text('🔤 Matn (Preview)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                    const SizedBox(height: 8),
                     TextField(
                       controller: _overlayTextController,
                       onChanged: (val) => setState(() => _overlayText = val),
@@ -899,7 +852,7 @@ Qoidalar:
             items: const [
               BottomNavigationBarItem(icon: Icon(Icons.content_cut), label: 'Kesish'),
               BottomNavigationBarItem(icon: Icon(Icons.auto_fix_high), label: 'Filtr'),
-              BottomNavigationBarItem(icon: Icon(Icons.music_note), label: 'Musiqa'),
+              BottomNavigationBarItem(icon: Icon(Icons.text_fields), label: 'Matn'),
               BottomNavigationBarItem(icon: Icon(Icons.dashboard_customize), label: 'Shablon'),
             ],
           ),

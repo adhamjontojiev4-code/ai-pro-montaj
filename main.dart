@@ -33,6 +33,12 @@ class AIProMontajApp extends StatelessWidget {
   }
 }
 
+class ClipSegment {
+  final double start;
+  final double end;
+  ClipSegment(this.start, this.end);
+}
+
 class StudioHomePage extends StatefulWidget {
   const StudioHomePage({super.key});
 
@@ -59,13 +65,13 @@ class _StudioHomePageState extends State<StudioHomePage> {
   double _currentPos = 0.0;
   double _videoDuration = 1.0;
   RangeValues _trimRange = const RangeValues(0.0, 1.0);
-  List> _aiSegments = [];
+  List<ClipSegment> _aiSegments = [];
 
   String _selectedFilter = 'HDR Pro';
   String _selectedTemplate = 'Phonk / Viral Edit';
   String _overlayText = '';
 
-  String _statusText = 'Studio v8.0 Pro+ tayyor! Video yuklang va ⚡ AI AGENT bosing.';
+  String _statusText = 'Studio v8.0 Pro+ tayyor! Video yuklang va AI AGENT bosing.';
   String _reportText = '';
 
   final List<String> _templates = [
@@ -140,7 +146,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     await prefs.setString('gemini_api_key', key);
     setState(() {
       _isApiSaved = true;
-      _statusText = '✅ API kalit xotirada saqlandi!';
+      _statusText = 'API kalit xotirada saqlandi!';
     });
   }
 
@@ -183,7 +189,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
         _currentPos = 0.0;
         _trimRange = RangeValues(0.0, safeDur);
         _aiSegments = [];
-        _statusText = '📹 Video yuklandi: $_videoName';
+        _statusText = 'Video yuklandi: $_videoName';
       });
     }
   }
@@ -240,25 +246,25 @@ class _StudioHomePageState extends State<StudioHomePage> {
   Future<void> _runAIAgent() async {
     final apiKey = _apiController.text.trim();
     if (apiKey.isEmpty) {
-      setState(() => _statusText = '❌ Avval tepadagi 🔑 tugmadan API kalitni saqlang!');
+      setState(() => _statusText = 'Avval tepadagi kalit tugmasidan API kalitni saqlang!');
       _showApiDialog();
       return;
     }
     if (_videoPath == null) {
-      setState(() => _statusText = '❌ Avval galereyadan video tanlang!');
+      setState(() => _statusText = 'Avval galereyadan video tanlang!');
       return;
     }
 
     setState(() {
       _isBusy = true;
-      _statusText = '📸 1/3: AI Agent 6 ta kadrni ko\'zdan kechirmoqda...';
+      _statusText = '1/3: AI Agent 6 ta kadrni kozdan kechirmoqda...';
       _reportText = '';
       _aiSegments = [];
     });
 
     try {
       final frameParts = await _extractFramesForAI();
-      setState(() => _statusText = '🧠 2/3: AI Agent Jump-Cut va Pro+ effektlarni tanlamoqda...');
+      setState(() => _statusText = '2/3: AI Agent Jump-Cut va Pro+ effektlarni tanlamoqda...');
 
       final totalSec = (_videoDuration / 1000.0).toStringAsFixed(1);
       final uri = Uri.parse(
@@ -280,11 +286,11 @@ Videoning zerikarli joylarini olib tashlab, eng qiziq 2 yoki 3 ta qismini (Jump-
   "filter": "HDR Pro",
   "pro_zoom": true,
   "vignette": true,
-  "viral_title": "O'zbek yoki ingliz tilida qisqa viral sarlavha",
-  "summary": "O'zbek tilida nima ko'rganing va qanday Jump-Cut montaj qilganing haqida tahlil"
+  "viral_title": "Qisqa viral sarlavha",
+  "summary": "Uzbek tilida nima korganing va qanday Jump-Cut montaj qilganing haqida tahlil"
 }
 Qoidalar:
-- "segments" ichida 1 dan 3 tagacha qism bo'lsin, har biri 0 dan $totalSec gacha (start < end, kamida 2 soniya).
+- "segments" ichida 1 dan 3 tagacha qism bolsin, har biri 0 dan $totalSec gacha (start < end, kamida 2 soniya).
 - "filter" faqat shulardan biri: "Original", "HDR Pro", "Phonk Neon", "Cinematic", "Qora-oq", "Issiq (Warm)", "Sovuq (Cold)".
 - "speed" 0.85 dan 1.45 gacha.
 ''';
@@ -305,7 +311,7 @@ Qoidalar:
       );
 
       if (response.statusCode != 200) {
-        setState(() => _statusText = '❌ AI Xatolik (${response.statusCode}): ${response.body}');
+        setState(() => _statusText = 'AI Xatolik (${response.statusCode}): ${response.body}');
         return;
       }
 
@@ -319,20 +325,20 @@ Qoidalar:
         final plan = jsonDecode(jsonStr);
 
         final maxSec = _videoDuration / 1000.0;
-        final List> parsedSegments = [];
+        final List<ClipSegment> parsedSegments = [];
         if (plan['segments'] is List) {
           for (final seg in plan['segments']) {
             if (seg is Map && seg['start'] is num && seg['end'] is num) {
               double s = (seg['start'] as num).toDouble().clamp(0.0, maxSec);
               double e = (seg['end'] as num).toDouble().clamp(0.0, maxSec);
               if (e - s >= 1.0) {
-                parsedSegments.add({'start': s, 'end': e});
+                parsedSegments.add(ClipSegment(s, e));
               }
             }
           }
         }
         if (parsedSegments.isEmpty) {
-          parsedSegments.add({'start': 0.0, 'end': maxSec});
+          parsedSegments.add(ClipSegment(0.0, maxSec));
         }
 
         double spd = (plan['speed'] is num) ? (plan['speed'] as num).toDouble() : 1.15;
@@ -345,34 +351,32 @@ Qoidalar:
         String summary = plan['summary']?.toString() ?? 'AI Agent tahlili tayyor.';
 
         await _setSpeed(spd);
-        final segDesc = parsedSegments.map((e) {
-          final startMs = (e['start'] ?? 0.0) * 1000;
-          final endMs = (e['end'] ?? 0.0) * 1000;
-          return "${_formatMs(startMs)}–${_formatMs(endMs)}";
-        }).join(' + ');
+        final segDesc = parsedSegments
+            .map((e) => '${_formatMs(e.start * 1000)} - ${_formatMs(e.end * 1000)}')
+            .join(' + ');
 
         setState(() {
           _aiSegments = parsedSegments;
           _selectedFilter = flt;
           _proSharpenZoom = zoom;
           _vignetteOn = vig;
-          _reportText = '🔥 Viral Sarlavha: $title\n\n'
-              '🧠 AI Agent Tahlili:\n$summary\n\n'
-              '✂️ Jump-Cut Bo\'laklar: $segDesc\n'
-              '⚡ Tezlik: ${spd.toStringAsFixed(2)}x | 🎨 Filtr: $flt\n'
-              '🔍 Zoom+Sharpen: ${zoom ? "ON" : "OFF"} | 🎞️ Vignette: ${vig ? "ON" : "OFF"}';
+          _reportText = 'Viral Sarlavha: $title\n\n'
+              'AI Agent Tahlili:\n$summary\n\n'
+              'Jump-Cut Bolaklar: $segDesc\n'
+              'Tezlik: ${spd.toStringAsFixed(2)}x | Filtr: $flt\n'
+              'Zoom+Sharpen: ${zoom ? "ON" : "OFF"} | Vignette: ${vig ? "ON" : "OFF"}';
         });
 
-        setState(() => _statusText = '⚙️ 3/3: FFmpeg Jump-Cut + Effektlarni yig\'moqda...');
+        setState(() => _statusText = '3/3: FFmpeg Jump-Cut + Effektlarni yigmoqda...');
         await _exportVideoInternal(useAiSegments: true);
       } else {
         setState(() {
-          _statusText = '✅ AI javobi olindi (qo\'lda EXPORT bosing).';
+          _statusText = 'AI javobi olindi (qolda EXPORT bosing).';
           _reportText = rawText;
         });
       }
     } catch (e) {
-      setState(() => _statusText = '❌ Xatolik: $e');
+      setState(() => _statusText = 'Xatolik: $e');
     } finally {
       setState(() => _isBusy = false);
     }
@@ -380,12 +384,12 @@ Qoidalar:
 
   Future<void> _exportVideo() async {
     if (_videoPath == null) {
-      setState(() => _statusText = '❌ Eksport qilish uchun avval video tanlang!');
+      setState(() => _statusText = 'Eksport qilish uchun avval video tanlang!');
       return;
     }
     setState(() {
       _isBusy = true;
-      _statusText = '⚙️ FFmpeg Pro+ montajni yig\'moqda...';
+      _statusText = 'FFmpeg Pro+ montajni yigmoqda...';
     });
     try {
       await _exportVideoInternal(useAiSegments: false);
@@ -432,36 +436,27 @@ Qoidalar:
       final vfArg = vFilters.isNotEmpty ? '-vf "${vFilters.join(',')}"' : '';
       final afArg = _speed != 1.0 ? '-af "${_buildAtempoFilter(_speed)}"' : '';
 
-      final segments = (useAiSegments && _aiSegments.isNotEmpty)
+      final List<ClipSegment> segments = (useAiSegments && _aiSegments.isNotEmpty)
           ? _aiSegments
-          : [
-              {
-                'start': _trimRange.start / 1000.0,
-                'end': _trimRange.end / 1000.0,
-              }
-            ];
+          : [ClipSegment(_trimRange.start / 1000.0, _trimRange.end / 1000.0)];
 
       String finalPath;
       if (segments.length == 1) {
         finalPath = '${dir.path}/v8_single_$ts.mp4';
-        final sVal = segments[0]['start'] ?? 0.0;
-        final eVal = segments[0]['end'] ?? 1.0;
-        final s = sVal.toStringAsFixed(2);
-        final d = (eVal - sVal).toStringAsFixed(2);
+        final s = segments[0].start.toStringAsFixed(2);
+        final d = (segments[0].end - segments[0].start).toStringAsFixed(2);
         final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$finalPath"';
         final session = await FFmpegKit.execute(cmd);
         if (!ReturnCode.isSuccess(await session.getReturnCode())) {
-          setState(() => _statusText = '❌ FFmpeg xatoligi yuz berdi.');
+          setState(() => _statusText = 'FFmpeg xatoligi yuz berdi.');
           return;
         }
       } else {
         final List<String> segFiles = [];
         for (int i = 0; i < segments.length; i++) {
           final segOut = '${dir.path}/v8_seg_${ts}_$i.mp4';
-          final sVal = segments[i]['start'] ?? 0.0;
-          final eVal = segments[i]['end'] ?? 1.0;
-          final s = sVal.toStringAsFixed(2);
-          final d = (eVal - sVal).toStringAsFixed(2);
+          final s = segments[i].start.toStringAsFixed(2);
+          final d = (segments[i].end - segments[i].start).toStringAsFixed(2);
           final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$segOut"';
           final session = await FFmpegKit.execute(cmd);
           if (ReturnCode.isSuccess(await session.getReturnCode())) {
@@ -469,7 +464,7 @@ Qoidalar:
           }
         }
         if (segFiles.isEmpty) {
-          setState(() => _statusText = '❌ Jump-Cut bo\'laklarini yig\'ishda xatolik.');
+          setState(() => _statusText = 'Jump-Cut bolaklarini yigishda xatolik.');
           return;
         }
         final listFile = File('${dir.path}/v8_list_$ts.txt');
@@ -479,25 +474,25 @@ Qoidalar:
           '-y -f concat -safe 0 -i "${listFile.path}" -c copy "$finalPath"',
         );
         if (!ReturnCode.isSuccess(await concatSession.getReturnCode())) {
-          setState(() => _statusText = '❌ Bo\'laklarni ulashda xatolik.');
+          setState(() => _statusText = 'Bolaklarni ulashda xatolik.');
           return;
         }
       }
 
       await Gal.putVideo(finalPath);
       setState(() {
-        _statusText = '✅ TAYYOR! v8.0 Pro+ video Galereyaga saqlandi!';
+        _statusText = 'TAYYOR! v8.0 Pro+ video Galereyaga saqlandi!';
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('🎉 Super Pro+ video Galereyaga saqlandi!'),
+            content: Text('Super Pro+ video Galereyaga saqlandi!'),
             backgroundColor: Colors.green,
           ),
         );
       }
     } catch (e) {
-      setState(() => _statusText = '❌ Eksport xatoligi: $e');
+      setState(() => _statusText = 'Eksport xatoligi: $e');
     }
   }
 
@@ -506,11 +501,11 @@ Qoidalar:
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF151821),
-        title: const Text('🔑 Gemini API Kaliti'),
+        title: const Text('Gemini API Kaliti'),
         content: TextField(
           controller: _apiController,
           decoration: const InputDecoration(
-            hintText: 'API kalitni shu yerga qo\'ying...',
+            hintText: 'API kalitni shu yerga qoying...',
             border: OutlineInputBorder(),
           ),
         ),
@@ -567,7 +562,7 @@ Qoidalar:
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
               ),
-              child: const Text('⚡ AI AGENT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+              child: const Text('AI AGENT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
             ),
           ),
           Padding(
@@ -713,11 +708,11 @@ Qoidalar:
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_activeTab == 0) ...[
-                    const Text('✂️ Kesish (Trim) va ⚡ Tezlik', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('Kesish (Trim) va Tezlik', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     if (hasVideo) ...[
                       const SizedBox(height: 6),
                       Text(
-                        'Oraliq: ${_formatMs(_trimRange.start)} — ${_formatMs(_trimRange.end)}',
+                        'Oraliq: ${_formatMs(_trimRange.start)} - ${_formatMs(_trimRange.end)}',
                         style: const TextStyle(fontSize: 12, color: Colors.white70),
                       ),
                       RangeSlider(
@@ -742,20 +737,20 @@ Qoidalar:
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('🔍 Pro Zoom + Sharpen', style: TextStyle(fontSize: 13)),
+                      title: const Text('Pro Zoom + Sharpen', style: TextStyle(fontSize: 13)),
                       value: _proSharpenZoom,
                       activeColor: const Color(0xFF00E5FF),
                       onChanged: (val) => setState(() => _proSharpenZoom = val),
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('🎞️ Cinematic Vignette', style: TextStyle(fontSize: 13)),
+                      title: const Text('Cinematic Vignette', style: TextStyle(fontSize: 13)),
                       value: _vignetteOn,
                       activeColor: const Color(0xFFFFB300),
                       onChanged: (val) => setState(() => _vignetteOn = val),
                     ),
                   ] else if (_activeTab == 1) ...[
-                    const Text('🎨 Pro+ Rang Filtrlari (Eksportda ishlaydi)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('Pro+ Rang Filtrlari (Eksportda ishlaydi)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -772,20 +767,20 @@ Qoidalar:
                       }).toList(),
                     ),
                   ] else if (_activeTab == 2) ...[
-                    const Text('🔤 Matn (Preview)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('Matn (Preview)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
                     TextField(
                       controller: _overlayTextController,
                       onChanged: (val) => setState(() => _overlayText = val),
                       decoration: InputDecoration(
-                        hintText: 'Video ustida ko\'rinadigan matn...',
+                        hintText: 'Video ustida korinadigan matn...',
                         filled: true,
                         fillColor: const Color(0xFF151821),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                   ] else if (_activeTab == 3) ...[
-                    const Text('🎬 AI Agent Uslubi (Shablonlar)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('AI Agent Uslubi (Shablonlar)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -825,7 +820,7 @@ Qoidalar:
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('⚡ AI Agent Hisoboti', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFFB300))),
+                              const Text('AI Agent Hisoboti', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFFB300))),
                               IconButton(
                                 onPressed: () {
                                   Clipboard.setData(ClipboardData(text: _reportText));

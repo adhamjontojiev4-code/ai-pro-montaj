@@ -19,7 +19,7 @@ class AIProMontajApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AI Pro Studio v3.0',
+      title: 'AI Pro Studio v3.5',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF0A0B0E),
@@ -48,9 +48,9 @@ class _StudioHomePageState extends State<StudioHomePage> {
   String? _videoPath;
   String? _videoName;
   bool _isShorts = true;
-  bool _isLoading = false;
-  bool _isExporting = false;
+  bool _isBusy = false;
   bool _isApiSaved = false;
+  bool _proSharpenZoom = false;
   int _activeTab = 0;
 
   double _speed = 1.0;
@@ -63,7 +63,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
   String _overlayText = '';
   final Set<String> _selectedEffects = {'Impact Zoom', 'Motion Blur'};
 
-  String _statusText = 'Studiyaga xush kelibsiz. Video yuklang!';
+  String _statusText = 'Studio v3.5 tayyor! Video yuklang va AI AVTO bosing.';
   String _reportText = '';
 
   final List<String> _templates = [
@@ -143,7 +143,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     await prefs.setString('gemini_api_key', key);
     setState(() {
       _isApiSaved = true;
-      _statusText = '✅ API kalit telefoningiz xotirasida saqlandi!';
+      _statusText = '✅ API kalit xotirada saqlandi!';
     });
   }
 
@@ -213,17 +213,166 @@ class _StudioHomePageState extends State<StudioHomePage> {
     return 'atempo=${speed.toStringAsFixed(2)}';
   }
 
+  Future<List>> _extractFramesForAI() async {
+    final dir = await getTemporaryDirectory();
+    final totalSec = _videoDuration / 1000.0;
+    final fractions = [0.15, 0.40, 0.65, 0.85];
+    final List> parts = [];
+
+    for (int i = 0; i < fractions.length; i++) {
+      final sec = (totalSec * fractions[i]).toStringAsFixed(2);
+      final framePath = '${dir.path}/ai_frame_$i.jpg';
+      await FFmpegKit.execute(
+        '-y -ss $sec -i "$_videoPath" -frames:v 1 -vf "scale=320:-1" -q:v 6 "$framePath"',
+      );
+      final f = File(framePath);
+      if (await f.exists()) {
+        final bytes = await f.readAsBytes();
+        parts.add({
+          'inline_data': {
+            'mime_type': 'image/jpeg',
+            'data': base64Encode(bytes),
+          }
+        });
+      }
+    }
+    return parts;
+  }
+
+  Future<void> _runAIAutoMontaj() async {
+    final apiKey = _apiController.text.trim();
+    if (apiKey.isEmpty) {
+      setState(() => _statusText = '❌ Avval tepadagi 🔑 tugmadan API kalitni saqlang!');
+      _showApiDialog();
+      return;
+    }
+    if (_videoPath == null) {
+      setState(() => _statusText = '❌ Avval galereyadan video tanlang!');
+      return;
+    }
+
+    setState(() {
+      _isBusy = true;
+      _statusText = '📸 1/3: Videodan kadrlar olinmoqda...';
+      _reportText = '';
+    });
+
+    try {
+      final frameParts = await _extractFramesForAI();
+      setState(() => _statusText = '🧠 2/3: AI videoni ko\'rib tahlil qilmoqda...');
+
+      final totalSec = (_videoDuration / 1000.0).toStringAsFixed(1);
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey',
+      );
+
+      final prompt = '''
+Sen YouTube Shorts va Reels uchun eng zo'r Pro Video Montajyorsan.
+Senga "$totalSec" soniyalik videoning 4 ta kadri (15%, 40%, 65%, 85% vaqtlardan) yuborildi.
+Shablon: "$_selectedTemplate".
+
+Kadrlar asosida videoni odamlar oxirigacha ko'rishi uchun eng zo'r montaj parametrlarini tanla va FAQAT mana bu JSON formatida javob ber (boshqa hech narsa yozma):
+{
+  "start_sec": 0.0,
+  "end_sec": $totalSec,
+  "speed": 1.15,
+  "filter": "HDR Pro",
+  "pro_zoom": true,
+  "summary": "O'zbek tilida nima ko'rganing va nima uchun shu montajni tanlaganing haqida qisqa tahlil"
+}
+Qoidalar:
+- "filter" faqat shulardan biri bo'lsin: "Original", "HDR Pro", "Phonk Neon", "Qora-oq", "Issiq (Warm)", "Sovuq (Cold)".
+- "speed" 0.75 dan 1.5 gacha bo'lsin.
+- "start_sec" va "end_sec" 0 dan $totalSec gacha bo'lsin (kamida 3 soniya farq bilan).
+''';
+
+      final List> allParts = [
+        {'text': prompt},
+        ...frameParts,
+      ];
+
+      final response = await http.post(
+        uri,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'contents': [
+            {'parts': allParts}
+          ]
+        }),
+      );
+
+      if (response.statusCode != 200) {
+        setState(() => _statusText = '❌ AI Xatolik (${response.statusCode}): ${response.body}');
+        return;
+      }
+
+      final data = jsonDecode(response.body);
+      String rawText = data['candidates']?[0]?['content']?['parts']?[0]?['text'] ?? '';
+
+      final startIdx = rawText.indexOf('{');
+      final endIdx = rawText.lastIndexOf('}');
+      if (startIdx != -1 && endIdx != -1 && endIdx > startIdx) {
+        final jsonStr = rawText.substring(startIdx, endIdx + 1);
+        final plan = jsonDecode(jsonStr);
+
+        final maxSec = _videoDuration / 1000.0;
+        double sSec = (plan['start_sec'] is num) ? (plan['start_sec'] as num).toDouble() : 0.0;
+        double eSec = (plan['end_sec'] is num) ? (plan['end_sec'] as num).toDouble() : maxSec;
+        double spd = (plan['speed'] is num) ? (plan['speed'] as num).toDouble() : 1.1;
+        String flt = plan['filter']?.toString() ?? 'HDR Pro';
+        bool zoom = plan['pro_zoom'] == true;
+        String summary = plan['summary']?.toString() ?? 'AI tahlili yakunlandi.';
+
+        sSec = sSec.clamp(0.0, maxSec);
+        eSec = eSec.clamp(sSec + 1.0, maxSec);
+        if (eSec > maxSec) eSec = maxSec;
+        spd = spd.clamp(0.5, 2.5);
+        if (!_filters.containsKey(flt)) flt = 'HDR Pro';
+
+        await _setSpeed(spd);
+        setState(() {
+          _trimRange = RangeValues(sSec * 1000, eSec * 1000);
+          _selectedFilter = flt;
+          _proSharpenZoom = zoom;
+          _reportText = '🎯 AI Avto-Montaj Tahlili:\n$summary\n\n'
+              '✂️ Kesish: ${_formatMs(sSec * 1000)} — ${_formatMs(eSec * 1000)}\n'
+              '⚡ Tezlik: ${spd.toStringAsFixed(2)}x\n'
+              '🎨 Filtr: $flt\n'
+              '🔍 Pro Zoom + Sharpen: ${zoom ? "Yoqilgan" : "O\'chirilgan"}';
+        });
+
+        setState(() => _statusText = '⚙️ 3/3: FFmpeg tayyor videoni eksport qilmoqda...');
+        await _exportVideoInternal();
+      } else {
+        setState(() {
+          _statusText = '✅ AI javobi olindi (qo\'lda EXPORT bosing).';
+          _reportText = rawText;
+        });
+      }
+    } catch (e) {
+      setState(() => _statusText = '❌ Xatolik: $e');
+    } finally {
+      setState(() => _isBusy = false);
+    }
+  }
+
   Future<void> _exportVideo() async {
     if (_videoPath == null) {
       setState(() => _statusText = '❌ Eksport qilish uchun avval video tanlang!');
       return;
     }
-
     setState(() {
-      _isExporting = true;
-      _statusText = '⚙️ FFmpeg videoni montaj qilmoqda (biroz kuting)...';
+      _isBusy = true;
+      _statusText = '⚙️ FFmpeg videoni montaj qilmoqda...';
     });
+    try {
+      await _exportVideoInternal();
+    } finally {
+      setState(() => _isBusy = false);
+    }
+  }
 
+  Future<void> _exportVideoInternal() async {
     try {
       final dir = await getTemporaryDirectory();
       final outPath = '${dir.path}/AI_Pro_${DateTime.now().millisecondsSinceEpoch}.mp4';
@@ -234,6 +383,9 @@ class _StudioHomePageState extends State<StudioHomePage> {
       final List<String> vFilters = [];
       if (_speed != 1.0) {
         vFilters.add('setpts=PTS/${_speed.toStringAsFixed(2)}');
+      }
+      if (_proSharpenZoom) {
+        vFilters.add('crop=iw*0.92:ih*0.92,unsharp=5:5:0.8:5:5:0.0');
       }
       if (_selectedFilter == 'HDR Pro') {
         vFilters.add('eq=contrast=1.2:saturation=1.3');
@@ -258,12 +410,12 @@ class _StudioHomePageState extends State<StudioHomePage> {
       if (ReturnCode.isSuccess(returnCode)) {
         await Gal.putVideo(outPath);
         setState(() {
-          _statusText = '✅ TAYYOR! Montaj qilingan video Galereyaga saqlandi!';
+          _statusText = '✅ TAYYOR! Pro-montaj qilingan video Galereyaga saqlandi!';
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('🎉 Video Galereyaga saqlandi!'),
+              content: Text('🎉 Tayyor video Galereyaga saqlandi!'),
               backgroundColor: Colors.green,
             ),
           );
@@ -271,90 +423,11 @@ class _StudioHomePageState extends State<StudioHomePage> {
       } else {
         final logs = await session.getOutput();
         setState(() {
-          _statusText = '❌ FFmpeg xatoligi yuz berdi. Log: ${logs?.substring(0, logs.length > 150 ? 150 : logs.length)}';
+          _statusText = '❌ FFmpeg xatoligi: ${logs?.substring(0, logs.length > 140 ? 140 : logs.length)}';
         });
       }
     } catch (e) {
       setState(() => _statusText = '❌ Eksport xatoligi: $e');
-    } finally {
-      setState(() => _isExporting = false);
-    }
-  }
-
-  Future<void> _startAnalysis() async {
-    final apiKey = _apiController.text.trim();
-    if (apiKey.isEmpty) {
-      setState(() => _statusText = '❌ Avval tepadagi 🔑 tugmadan API kalitni saqlang!');
-      _showApiDialog();
-      return;
-    }
-    if (_videoPath == null) {
-      setState(() => _statusText = '❌ Avval galereyadan video tanlang!');
-      return;
-    }
-
-    setState(() {
-      _isLoading = true;
-      _statusText = '🧠 AI Pro Rejissyor montaj rejasini tuzmoqda...';
-      _reportText = '';
-    });
-
-    try {
-      final file = File(_videoPath!);
-      final sizeMb = (await file.length()) / (1024 * 1024);
-      final formatName = _isShorts ? '9:16 (YouTube Shorts / Reels)' : '16:9 (YouTube Long)';
-      final effectsStr = _selectedEffects.isEmpty ? 'Standart' : _selectedEffects.join(', ');
-
-      final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey',
-      );
-
-      final prompt = '''
-Sen CapCut, VN va Blurrr dasturlarida millionlik videolar yasaydigan TOP Pro-Montajyorsan.
-Foydalanuvchi "$_videoName" (${sizeMb.toStringAsFixed(1)} MB) videosini "$formatName" formatida montaj qilmoqchi.
-Kesilgan oraliq: ${_formatMs(_trimRange.start)} - ${_formatMs(_trimRange.end)}
-Tanlangan shablon: "$_selectedTemplate"
-Filtr: "$_selectedFilter"
-Tezlik: ${_speed}x
-Effektlar: $effectsStr
-Matn (Overlay): "${_overlayText.isEmpty ? 'Yo\'q' : _overlayText}"
-
-O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'llanmasini yozib ber:
-1. Birinchi 3 soniya (Hook): Tomoshabinni ushlab qolish uchun aniq kesish va effekt.
-2. Asosiy qism: Speed-Ramp, Keyframe, Motion Blur va tanlangan effektlarni qayerda ishlatish.
-3. Ovoz (SFX) va Rang (Color Grading): Aniq sozlamalar.
-''';
-
-      final response = await http.post(
-        uri,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'contents': [
-            {
-              'parts': [
-                {'text': prompt}
-              ]
-            }
-          ]
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final text = data['candidates']?[0]?['content']?['parts']?[0]?['text'] ?? 'Javob topilmadi.';
-        setState(() {
-          _statusText = '✅ Pro Montaj rejasi tayyor!';
-          _reportText = text;
-        });
-      } else {
-        setState(() {
-          _statusText = '❌ Xatolik (${response.statusCode}): ${response.body}';
-        });
-      }
-    } catch (e) {
-      setState(() => _statusText = '❌ Xatolik: $e');
-    } finally {
-      setState(() => _isLoading = false);
     }
   }
 
@@ -403,9 +476,9 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
         elevation: 0,
         title: const Row(
           children: [
-            Icon(Icons.movie_filter, color: Color(0xFF00E5FF)),
+            Icon(Icons.auto_awesome, color: Color(0xFF00E5FF), size: 20),
             SizedBox(width: 6),
-            Text('Studio v3.0', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Text('v3.5', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           ],
         ),
         actions: [
@@ -417,27 +490,27 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
           Padding(
             padding: const EdgeInsets.only(right: 6),
             child: ElevatedButton(
-              onPressed: (_isLoading || _isExporting) ? null : _startAnalysis,
+              onPressed: _isBusy ? null : _runAIAutoMontaj,
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF1F2430),
-                foregroundColor: const Color(0xFF00E5FF),
+                backgroundColor: const Color(0xFFFFB300),
+                foregroundColor: Colors.black,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
               ),
-              child: const Text('AI', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text('⚡ AI AVTO', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
             ),
           ),
           Padding(
             padding: const EdgeInsets.only(right: 10),
             child: ElevatedButton(
-              onPressed: (_isLoading || _isExporting) ? null : _exportVideo,
+              onPressed: _isBusy ? null : _exportVideo,
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF00E5FF),
                 foregroundColor: Colors.black,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
               ),
-              child: const Text('EXPORT', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text('EXPORT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
             ),
           ),
         ],
@@ -607,8 +680,15 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
                       activeColor: const Color(0xFF00E5FF),
                       onChanged: _setSpeed,
                     ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('🔍 Pro Zoom + Sharpen (Eksportda)', style: TextStyle(fontSize: 13)),
+                      value: _proSharpenZoom,
+                      activeColor: const Color(0xFF00E5FF),
+                      onChanged: (val) => setState(() => _proSharpenZoom = val),
+                    ),
                   ] else if (_activeTab == 1) ...[
-                    const Text('🎨 Jonli Rang Filtrlari (Eksportda ishlaydi)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('🎨 Jonli Rang Filtrlari', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -625,7 +705,7 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
                       }).toList(),
                     ),
                     const SizedBox(height: 14),
-                    const Text('✨ Effektlar (AI rejasi uchun)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('✨ Effektlar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
@@ -659,7 +739,7 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
                       ),
                     ),
                   ] else if (_activeTab == 3) ...[
-                    const Text('🎬 Pro Shablonlar (CapCut / VN / Blurrr)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('🎬 Pro Shablonlar (AI uslubi)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -680,7 +760,7 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
                     ),
                   ],
                   const SizedBox(height: 14),
-                  if (_isLoading || _isExporting)
+                  if (_isBusy)
                     const Center(child: CircularProgressIndicator(color: Color(0xFF00E5FF)))
                   else
                     Text(_statusText, style: const TextStyle(color: Colors.amberAccent, fontSize: 13)),
@@ -699,12 +779,12 @@ O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'l
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('🧠 AI Rejissyor Rejasi', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E5FF))),
+                              const Text('🧠 AI Vision Tahlili', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E5FF))),
                               IconButton(
                                 onPressed: () {
                                   Clipboard.setData(ClipboardData(text: _reportText));
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Reja nusxalandi!')),
+                                    const SnackBar(content: Text('Tahlil nusxalandi!')),
                                   );
                                 },
                                 icon: const Icon(Icons.copy, size: 18, color: Colors.white70),

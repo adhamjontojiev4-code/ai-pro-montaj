@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 
 void main() => runApp(const AIProMontajApp());
 
@@ -12,13 +15,13 @@ class AIProMontajApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AI Pro Montajyor',
+      title: 'AI Pro Studio v2.5',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0F1115),
+        scaffoldBackgroundColor: const Color(0xFF0A0B0E),
         colorScheme: const ColorScheme.dark(
-          primary: Color(0xFFFFB300),
-          secondary: Color(0xFFFF8F00),
+          primary: Color(0xFF00E5FF),
+          secondary: Color(0xFFFFB300),
         ),
       ),
       home: const StudioHomePage(),
@@ -35,16 +38,115 @@ class StudioHomePage extends StatefulWidget {
 
 class _StudioHomePageState extends State<StudioHomePage> {
   final TextEditingController _apiController = TextEditingController();
+  final TextEditingController _overlayTextController = TextEditingController();
+  VideoPlayerController? _videoController;
+
   String? _videoPath;
   String? _videoName;
-  bool _isShorts = false;
+  bool _isShorts = true;
   bool _isLoading = false;
-  String _statusText = 'Tayyor. Video tanlang va montajni boshlang.';
+  bool _isApiSaved = false;
+  int _activeTab = 0;
+
+  double _speed = 1.0;
+  double _currentPos = 0.0;
+  double _videoDuration = 1.0;
+  RangeValues _trimRange = const RangeValues(0.0, 1.0);
+
+  String _selectedFilter = 'Original';
+  String _selectedTemplate = 'Phonk / Viral Edit';
+  String _overlayText = '';
+  final Set<String> _selectedEffects = {'Impact Zoom', 'Motion Blur'};
+
+  String _statusText = 'Studiyaga xush kelibsiz. Video yuklang!';
   String _reportText = '';
+
+  final List<String> _templates = [
+    'Phonk / Viral Edit',
+    'YouTube Gaming Montage',
+    'Retention Shorts (CapCut)',
+    'Cinematic VN Style',
+    'Blurrr Smooth Velocity',
+  ];
+
+  final List<String> _effects = [
+    'Impact Zoom',
+    'Motion Blur',
+    'Camera Shake',
+    'Flash Transition',
+    'HDR Color Grade',
+    'Speed Ramp',
+    'Vine Boom + Whoosh SFX',
+    'Glow / Neon Edge',
+  ];
+
+  final Map<String, ColorFilter> _filters = {
+    'Original': const ColorFilter.mode(Colors.transparent, BlendMode.dst),
+    'HDR Pro': const ColorFilter.matrix([
+      1.25, 0, 0, 0, -15,
+      0, 1.25, 0, 0, -15,
+      0, 0, 1.25, 0, -15,
+      0, 0, 0, 1, 0,
+    ]),
+    'Phonk Neon': const ColorFilter.matrix([
+      1.3, 0, 0.2, 0, 0,
+      0, 0.9, 0.1, 0, 0,
+      0.2, 0, 1.4, 0, 10,
+      0, 0, 0, 1, 0,
+    ]),
+    'Qora-oq': const ColorFilter.matrix([
+      0.33, 0.33, 0.33, 0, 0,
+      0.33, 0.33, 0.33, 0, 0,
+      0.33, 0.33, 0.33, 0, 0,
+      0, 0, 0, 1, 0,
+    ]),
+    'Issiq (Warm)': const ColorFilter.matrix([
+      1.2, 0, 0, 0, 10,
+      0, 1.05, 0, 0, 5,
+      0, 0, 0.85, 0, 0,
+      0, 0, 0, 1, 0,
+    ]),
+    'Sovuq (Cold)': const ColorFilter.matrix([
+      0.85, 0, 0, 0, 0,
+      0, 1.0, 0, 0, 5,
+      0, 0, 1.25, 0, 15,
+      0, 0, 0, 1, 0,
+    ]),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _loadApiKey();
+  }
+
+  Future<void> _loadApiKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedKey = prefs.getString('gemini_api_key') ?? '';
+    if (savedKey.isNotEmpty) {
+      setState(() {
+        _apiController.text = savedKey;
+        _isApiSaved = true;
+      });
+    }
+  }
+
+  Future<void> _saveApiKey() async {
+    final key = _apiController.text.trim();
+    if (key.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('gemini_api_key', key);
+    setState(() {
+      _isApiSaved = true;
+      _statusText = '✅ API kalit telefoningiz xotirasida saqlandi!';
+    });
+  }
 
   @override
   void dispose() {
     _apiController.dispose();
+    _overlayTextController.dispose();
+    _videoController?.dispose();
     super.dispose();
   }
 
@@ -52,43 +154,93 @@ class _StudioHomePageState extends State<StudioHomePage> {
     final picker = ImagePicker();
     final video = await picker.pickVideo(source: ImageSource.gallery);
     if (video != null) {
+      await _videoController?.dispose();
+      final controller = VideoPlayerController.file(File(video.path));
+      await controller.initialize();
+      await controller.setPlaybackSpeed(_speed);
+
+      final dur = controller.value.duration.inMilliseconds.toDouble();
+      final safeDur = dur > 0 ? dur : 1000.0;
+
+      controller.addListener(() {
+        if (!mounted) return;
+        final pos = controller.value.position.inMilliseconds.toDouble();
+        if (pos >= _trimRange.end && controller.value.isPlaying) {
+          controller.seekTo(Duration(milliseconds: _trimRange.start.toInt()));
+        }
+        setState(() {
+          _currentPos = pos.clamp(0.0, _videoDuration);
+        });
+      });
+
       setState(() {
         _videoPath = video.path;
         _videoName = video.name;
-        _statusText = 'Video tanlandi: $_videoName';
+        _videoController = controller;
+        _videoDuration = safeDur;
+        _currentPos = 0.0;
+        _trimRange = RangeValues(0.0, safeDur);
+        _statusText = '📹 Video yuklandi: $_videoName';
       });
     }
   }
 
+  Future<void> _setSpeed(double newSpeed) async {
+    setState(() => _speed = newSpeed);
+    if (_videoController != null && _videoController!.value.isInitialized) {
+      await _videoController!.setPlaybackSpeed(newSpeed);
+    }
+  }
+
+  String _formatMs(double ms) {
+    final totalSec = (ms / 1000).floor();
+    final m = (totalSec ~/ 60).toString().padLeft(2, '0');
+    final s = (totalSec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
   Future<void> _startAnalysis() async {
     final apiKey = _apiController.text.trim();
-    if (apiKey.isEmpty || _videoPath == null) {
-      setState(() => _statusText = '❌ Iltimos, API kalitni kiriting va video tanlang!');
+    if (apiKey.isEmpty) {
+      setState(() => _statusText = '❌ Avval tepadagi 🔑 tugmadan API kalitni saqlang!');
+      _showApiDialog();
+      return;
+    }
+    if (_videoPath == null) {
+      setState(() => _statusText = '❌ Avval galereyadan video tanlang!');
       return;
     }
 
     setState(() {
       _isLoading = true;
-      _statusText = '🧠 AI Rejissyor videoni tahlil qilmoqda...';
+      _statusText = '🧠 AI Pro Rejissyor montaj rejasini tuzmoqda...';
       _reportText = '';
     });
 
     try {
       final file = File(_videoPath!);
       final sizeMb = (await file.length()) / (1024 * 1024);
-      final formatName = _isShorts ? '9:16 (YouTube Shorts)' : '16:9 (YouTube Long)';
+      final formatName = _isShorts ? '9:16 (YouTube Shorts / Reels)' : '16:9 (YouTube Long)';
+      final effectsStr = _selectedEffects.isEmpty ? 'Standart' : _selectedEffects.join(', ');
 
       final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey',
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey',
       );
 
       final prompt = '''
-Sen millionlik YouTube kanallari uchun ishlaydigan TOP Pro-Montajyor va Retention ekspertisan.
+Sen CapCut, VN va Blurrr dasturlarida millionlik videolar yasaydigan TOP Pro-Montajyorsan.
 Foydalanuvchi "$_videoName" (${sizeMb.toStringAsFixed(1)} MB) videosini "$formatName" formatida montaj qilmoqchi.
-O'zbek tilida aniq, professional montaj rejasi tuzib ber:
-1. Birinchi 3 soniya (Hook) qanday bo'lishi kerak.
-2. Qanday kesish (Jump-cut), Speed-Ramp va Impact Zoom/Flash effektlari qo'llanishi kerak.
-3. Qaysi SFX ovozlar (Vine Boom, Whoosh, Riser) va rang koreksiyasi (HDR) eng yaxshi retention beradi.
+Kesilgan oraliq: ${_formatMs(_trimRange.start)} - ${_formatMs(_trimRange.end)}
+Tanlangan shablon: "$_selectedTemplate"
+Filtr: "$_selectedFilter"
+Tezlik: ${_speed}x
+Effektlar: $effectsStr
+Matn (Overlay): "${_overlayText.isEmpty ? 'Yo\'q' : _overlayText}"
+
+O'zbek tilida aniq, soniyama-soniya (timeline bo'yicha) professional montaj qo'llanmasini yozib ber:
+1. Birinchi 3 soniya (Hook): Tomoshabinni ushlab qolish uchun aniq kesish va effekt.
+2. Asosiy qism: Speed-Ramp, Keyframe, Motion Blur va tanlangan effektlarni qayerda ishlatish.
+3. Ovoz (SFX) va Rang (Color Grading): Aniq sozlamalar.
 ''';
 
       final response = await http.post(
@@ -109,7 +261,7 @@ O'zbek tilida aniq, professional montaj rejasi tuzib ber:
         final data = jsonDecode(response.body);
         final text = data['candidates']?[0]?['content']?['parts']?[0]?['text'] ?? 'Javob topilmadi.';
         setState(() {
-          _statusText = '✅ AI Rejissyor tahlili tayyor!';
+          _statusText = '✅ Pro Montaj rejasi tayyor!';
           _reportText = text;
         });
       } else {
@@ -124,100 +276,372 @@ O'zbek tilida aniq, professional montaj rejasi tuzib ber:
     }
   }
 
+  void _showApiDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF151821),
+        title: const Text('🔑 Gemini API Kaliti'),
+        content: TextField(
+          controller: _apiController,
+          decoration: const InputDecoration(
+            hintText: 'API kalitni shu yerga qo\'ying...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Bekor qilish'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              await _saveApiKey();
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF00E5FF),
+              foregroundColor: Colors.black,
+            ),
+            child: const Text('Saqlash', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isPlaying = _videoController?.value.isPlaying ?? false;
+    final hasVideo = _videoController != null && _videoController!.value.isInitialized;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('🎬 AI Pro Montajyor v1.0', style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: const Color(0xFF181B22),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        backgroundColor: const Color(0xFF11131A),
+        elevation: 0,
+        title: const Row(
           children: [
-            TextField(
-              controller: _apiController,
-              obscureText: true,
-              decoration: InputDecoration(
-                labelText: '🔑 Gemini API Kaliti',
-                hintText: 'AIzaSy...',
-                filled: true,
-                fillColor: const Color(0xFF1A1E26),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            Icon(Icons.movie_filter, color: Color(0xFF00E5FF)),
+            SizedBox(width: 8),
+            Text('AI Pro Studio v2.5', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+          ],
+        ),
+        actions: [
+          IconButton(
+            onPressed: _showApiDialog,
+            icon: Icon(Icons.key, color: _isApiSaved ? Colors.greenAccent : Colors.amber),
+            tooltip: 'API Kalit',
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: ElevatedButton(
+              onPressed: _isLoading ? null : _startAnalysis,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF00E5FF),
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              ),
+              child: const Text('AI MONTAJ', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            height: 220,
+            width: double.infinity,
+            color: Colors.black,
+            child: hasVideo
+                ? Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      ColorFiltered(
+                        colorFilter: _filters[_selectedFilter]!,
+                        child: AspectRatio(
+                          aspectRatio: _videoController!.value.aspectRatio,
+                          child: VideoPlayer(_videoController!),
+                        ),
+                      ),
+                      if (_overlayText.isNotEmpty)
+                        Positioned(
+                          bottom: 24,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color.fromRGBO(0, 0, 0, 0.65),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              _overlayText,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            isPlaying ? _videoController!.pause() : _videoController!.play();
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: const BoxDecoration(
+                            color: Color.fromRGBO(0, 0, 0, 0.5),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            isPlaying ? Icons.pause : Icons.play_arrow,
+                            color: Colors.white,
+                            size: 34,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : Center(
+                    child: ElevatedButton.icon(
+                      onPressed: _pickVideo,
+                      icon: const Icon(Icons.add_circle_outline, size: 26),
+                      label: const Text('Yangi Loyiha (+ Video tanlash)', style: TextStyle(fontSize: 15)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF1A1E29),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                    ),
+                  ),
+          ),
+
+          if (hasVideo)
+            Container(
+              color: const Color(0xFF11131A),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Text(_formatMs(_currentPos), style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                  Expanded(
+                    child: Slider(
+                      value: _currentPos,
+                      min: 0.0,
+                      max: _videoDuration,
+                      activeColor: const Color(0xFF00E5FF),
+                      onChanged: (val) {
+                        _videoController!.seekTo(Duration(milliseconds: val.toInt()));
+                      },
+                    ),
+                  ),
+                  Text(_formatMs(_videoDuration), style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                ],
               ),
             ),
-            const SizedBox(height: 16),
-            Row(
+
+          Container(
+            color: const Color(0xFF141720),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Row(
               children: [
+                GestureDetector(
+                  onTap: _pickVideo,
+                  child: const Icon(Icons.video_library, color: Color(0xFF00E5FF), size: 22),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: ElevatedButton(
-                    onPressed: () => setState(() => _isShorts = false),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: !_isShorts ? const Color(0xFFFFB300) : const Color(0xFF252A34),
-                      foregroundColor: !_isShorts ? Colors.black : Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    child: const Text('16:9 Long', style: TextStyle(fontWeight: FontWeight.bold)),
+                  child: Text(
+                    _videoName ?? 'Video tanlanmagan',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: Colors.white70),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () => setState(() => _isShorts = true),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _isShorts ? const Color(0xFFFFB300) : const Color(0xFF252A34),
-                      foregroundColor: _isShorts ? Colors.black : Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    child: const Text('9:16 Shorts', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
+                ChoiceChip(
+                  label: const Text('9:16', style: TextStyle(fontSize: 12)),
+                  selected: _isShorts,
+                  onSelected: (_) => setState(() => _isShorts = true),
+                  selectedColor: const Color(0xFF00E5FF),
+                  labelStyle: TextStyle(color: _isShorts ? Colors.black : Colors.white),
+                ),
+                const SizedBox(width: 6),
+                ChoiceChip(
+                  label: const Text('16:9', style: TextStyle(fontSize: 12)),
+                  selected: !_isShorts,
+                  onSelected: (_) => setState(() => _isShorts = false),
+                  selectedColor: const Color(0xFF00E5FF),
+                  labelStyle: TextStyle(color: !_isShorts ? Colors.black : Colors.white),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
-              onPressed: _pickVideo,
-              icon: const Icon(Icons.video_library),
-              label: Text(_videoName ?? '📹 Galereyadan video tanlash'),
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                backgroundColor: const Color(0xFF252A34),
-                foregroundColor: Colors.white,
+          ),
+
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_activeTab == 0) ...[
+                    const Text('✂️ Kesish (Trim) va ⚡ Tezlik', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    if (hasVideo) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Oraliq: ${_formatMs(_trimRange.start)} — ${_formatMs(_trimRange.end)}',
+                        style: const TextStyle(fontSize: 12, color: Colors.white70),
+                      ),
+                      RangeSlider(
+                        values: _trimRange,
+                        min: 0.0,
+                        max: _videoDuration,
+                        activeColor: const Color(0xFFFFB300),
+                        onChanged: (values) {
+                          setState(() => _trimRange = values);
+                          _videoController!.seekTo(Duration(milliseconds: values.start.toInt()));
+                        },
+                      ),
+                    ],
+                    Text('Tezlik (Speed): ${_speed.toStringAsFixed(2)}x', style: const TextStyle(fontSize: 13)),
+                    Slider(
+                      value: _speed,
+                      min: 0.25,
+                      max: 3.0,
+                      divisions: 11,
+                      activeColor: const Color(0xFF00E5FF),
+                      onChanged: _setSpeed,
+                    ),
+                  ] else if (_activeTab == 1) ...[
+                    const Text('🎨 Jonli Rang Filtrlari', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _filters.keys.map((f) {
+                        final selected = _selectedFilter == f;
+                        return ChoiceChip(
+                          label: Text(f),
+                          selected: selected,
+                          onSelected: (_) => setState(() => _selectedFilter = f),
+                          selectedColor: const Color(0xFF00E5FF),
+                          labelStyle: TextStyle(color: selected ? Colors.black : Colors.white),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('✨ Effektlar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _effects.map((ef) {
+                        final selected = _selectedEffects.contains(ef);
+                        return FilterChip(
+                          label: Text(ef),
+                          selected: selected,
+                          onSelected: (val) {
+                            setState(() {
+                              val ? _selectedEffects.add(ef) : _selectedEffects.remove(ef);
+                            });
+                          },
+                          selectedColor: const Color(0xFFFFB300),
+                          labelStyle: TextStyle(color: selected ? Colors.black : Colors.white),
+                        );
+                      }).toList(),
+                    ),
+                  ] else if (_activeTab == 2) ...[
+                    const Text('🔤 Videoga Matn Qo\'shish', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _overlayTextController,
+                      onChanged: (val) => setState(() => _overlayText = val),
+                      decoration: InputDecoration(
+                        hintText: 'Video ustida ko\'rinadigan matn...',
+                        filled: true,
+                        fillColor: const Color(0xFF151821),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ] else if (_activeTab == 3) ...[
+                    const Text('🎬 Pro Shablonlar (CapCut / VN / Blurrr)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _templates.map((t) {
+                        final selected = _selectedTemplate == t;
+                        return ChoiceChip(
+                          label: Text(t),
+                          selected: selected,
+                          onSelected: (_) => setState(() => _selectedTemplate = t),
+                          selectedColor: const Color(0xFFFFB300),
+                          labelStyle: TextStyle(
+                            color: selected ? Colors.black : Colors.white,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  if (_isLoading)
+                    const Center(child: CircularProgressIndicator(color: Color(0xFF00E5FF)))
+                  else
+                    Text(_statusText, style: const TextStyle(color: Colors.amberAccent, fontSize: 13)),
+                  if (_reportText.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF151821),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color.fromRGBO(0, 229, 255, 0.35)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('🧠 AI Rejissyor Rejasi', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E5FF))),
+                              IconButton(
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: _reportText));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Reja nusxalandi!')),
+                                  );
+                                },
+                                icon: const Icon(Icons.copy, size: 18, color: Colors.white70),
+                              ),
+                            ],
+                          ),
+                          const Divider(color: Colors.white12),
+                          Text(_reportText, style: const TextStyle(fontSize: 14, height: 1.5)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _isLoading ? null : _startAnalysis,
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 18),
-                backgroundColor: const Color(0xFFFFB300),
-                foregroundColor: Colors.black,
-              ),
-              child: _isLoading
-                  ? const SizedBox(
-                      height: 22,
-                      width: 22,
-                      child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2.5),
-                    )
-                  : const Text('🚀 PRO MONTAJNI BOSHLASH', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            ),
-            const SizedBox(height: 16),
-            Text(_statusText, style: const TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.w500)),
-            if (_reportText.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1A1E26),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color.fromRGBO(255, 193, 7, 0.4)),
-                ),
-                child: Text(_reportText, style: const TextStyle(fontSize: 14, height: 1.5)),
-              ),
+          ),
+
+          BottomNavigationBar(
+            type: BottomNavigationBarType.fixed,
+            backgroundColor: const Color(0xFF11131A),
+            selectedItemColor: const Color(0xFF00E5FF),
+            unselectedItemColor: Colors.white54,
+            currentIndex: _activeTab,
+            onTap: (i) => setState(() => _activeTab = i),
+            items: const [
+              BottomNavigationBarItem(icon: Icon(Icons.content_cut), label: 'Kesish'),
+              BottomNavigationBarItem(icon: Icon(Icons.auto_fix_high), label: 'Filtr/Effekt'),
+              BottomNavigationBarItem(icon: Icon(Icons.text_fields), label: 'Matn'),
+              BottomNavigationBarItem(icon: Icon(Icons.dashboard_customize), label: 'Shablon'),
             ],
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -47,8 +47,8 @@ class StudioHomePage extends StatefulWidget {
 }
 
 class _StudioHomePageState extends State<StudioHomePage> {
-  final TextEditingController _apiController = TextEditingController();
-  final TextEditingController _overlayTextController = TextEditingController();
+  final _apiController = TextEditingController();
+  final _overlayTextController = TextEditingController();
   VideoPlayerController? _videoController;
 
   String? _videoPath;
@@ -65,7 +65,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
   double _currentPos = 0.0;
   double _videoDuration = 1.0;
   RangeValues _trimRange = const RangeValues(0.0, 1.0);
-  List<ClipSegment> _aiSegments = [];
+  var _aiSegments = [];
 
   String _selectedFilter = 'HDR Pro';
   String _selectedTemplate = 'Phonk / Viral Edit';
@@ -74,7 +74,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
   String _statusText = 'Studio v8.0 Pro+ tayyor! Video yuklang va AI AGENT bosing.';
   String _reportText = '';
 
-  final List<String> _templates = [
+  final _templates = [
     'Phonk / Viral Edit',
     'YouTube Gaming Montage',
     'Retention Shorts (CapCut)',
@@ -82,7 +82,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     'Blurrr Smooth Velocity',
   ];
 
-  final Map<String, ColorFilter> _filters = {
+  final _filters = {
     'Original': const ColorFilter.mode(Colors.transparent, BlendMode.dst),
     'HDR Pro': const ColorFilter.matrix([
       1.25, 0, 0, 0, -15,
@@ -128,7 +128,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     _loadApiKey();
   }
 
-  Future<void> _loadApiKey() async {
+  Future _loadApiKey() async {
     final prefs = await SharedPreferences.getInstance();
     final savedKey = prefs.getString('gemini_api_key') ?? '';
     if (savedKey.isNotEmpty) {
@@ -139,7 +139,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     }
   }
 
-  Future<void> _saveApiKey() async {
+  Future _saveApiKey() async {
     final key = _apiController.text.trim();
     if (key.isNotEmpty) {
       final prefs = await SharedPreferences.getInstance();
@@ -159,7 +159,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     super.dispose();
   }
 
-  Future<void> _pickVideo() async {
+  Future _pickVideo() async {
     final picker = ImagePicker();
     final video = await picker.pickVideo(source: ImageSource.gallery);
     if (video != null) {
@@ -195,7 +195,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     }
   }
 
-  Future<void> _setSpeed(double newSpeed) async {
+  Future _setSpeed(double newSpeed) async {
     setState(() => _speed = newSpeed);
     if (_videoController != null && _videoController!.value.isInitialized) {
       await _videoController!.setPlaybackSpeed(newSpeed);
@@ -218,11 +218,11 @@ class _StudioHomePageState extends State<StudioHomePage> {
     return 'atempo=${speed.toStringAsFixed(2)}';
   }
 
-  Future<List>> _extractFramesForAI() async {
+  Future _extractFramesForAI() async {
     final dir = await getTemporaryDirectory();
     final totalSec = _videoDuration / 1000.0;
     final fractions = [0.08, 0.24, 0.42, 0.60, 0.78, 0.92];
-    final List> parts = [];
+    final parts = [];
 
     for (int i = 0; i < fractions.length; i++) {
       final sec = (totalSec * fractions[i]).toStringAsFixed(2);
@@ -244,7 +244,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     return parts;
   }
 
-  Future<void> _runAIAgent() async {
+  Future _runAIAgent() async {
     final apiKey = _apiController.text.trim();
     if (apiKey.isEmpty) {
       setState(() => _statusText = 'Avval tepadagi kalit tugmasidan API kalitni saqlang!');
@@ -273,10 +273,10 @@ class _StudioHomePageState extends State<StudioHomePage> {
             'Senga $totalSec soniyalik videoning 6 ta kadri yuborildi. Shablon: $_selectedTemplate. '
             'Videoning zerikarli joylarini olib tashlab, eng qiziq 2 yoki 3 ta qismini (Jump-Cut) tanla va FAQAT JSON formatida javob ber: '
             '{"segments":[{"start":0.0,"end":4.0},{"start":6.0,"end":12.0}],"speed":1.15,"filter":"HDR Pro","pro_zoom":true,"vignette":true,"viral_title":"Qisqa sarlavha","summary":"Uzbek tilida tahlil"} '
-            'Qoidalar: segments ichida 1-3 ta qism (0 dan $totalSec gacha, start < end, kamida 2 soniya). '
+            'Qoidalar: segments ichida 1-3 ta qism bolsin (0 dan $totalSec gacha, start < end, kamida 2 soniya). '
             'filter faqat: Original, HDR Pro, Phonk Neon, Cinematic, Qora-oq, Issiq (Warm), Sovuq (Cold). speed 0.85 dan 1.45 gacha.';
 
-        final List> requestParts = [
+        final requestParts = [
           {'text': prompt},
           ...frameParts,
         ];
@@ -293,7 +293,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
 
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body);
-          final String rawText = data['candidates']?[0]?['content']?['parts']?[0]?['text'] ?? '';
+          final rawText = (data['candidates']?[0]?['content']?['parts']?[0]?['text'] ?? '').toString();
           final startIdx = rawText.indexOf('{');
           final endIdx = rawText.lastIndexOf('}');
 
@@ -302,12 +302,12 @@ class _StudioHomePageState extends State<StudioHomePage> {
             final plan = jsonDecode(jsonStr);
 
             final maxSec = _videoDuration / 1000.0;
-            final List<ClipSegment> parsedSegments = [];
-            if (plan['segments'] is List) {
+            final parsedSegments = [];
+            if (plan['segments'] != null) {
               for (final seg in plan['segments']) {
                 if (seg is Map && seg['start'] is num && seg['end'] is num) {
-                  final double s = (seg['start'] as num).toDouble().clamp(0.0, maxSec);
-                  final double e = (seg['end'] as num).toDouble().clamp(0.0, maxSec);
+                  final s = (seg['start'] as num).toDouble().clamp(0.0, maxSec);
+                  final e = (seg['end'] as num).toDouble().clamp(0.0, maxSec);
                   if (e - s >= 1.0) {
                     parsedSegments.add(ClipSegment(s, e));
                   }
@@ -322,10 +322,10 @@ class _StudioHomePageState extends State<StudioHomePage> {
             spd = spd.clamp(0.5, 2.5);
             String flt = plan['filter']?.toString() ?? 'HDR Pro';
             if (!_filters.containsKey(flt)) flt = 'HDR Pro';
-            final bool zoom = plan['pro_zoom'] == true;
-            final bool vig = plan['vignette'] == true;
-            final String title = plan['viral_title']?.toString() ?? '';
-            final String summary = plan['summary']?.toString() ?? 'AI Agent tahlili tayyor.';
+            final zoom = plan['pro_zoom'] == true;
+            final vig = plan['vignette'] == true;
+            final title = plan['viral_title']?.toString() ?? '';
+            final summary = plan['summary']?.toString() ?? 'AI Agent tahlili tayyor.';
 
             await _setSpeed(spd);
             final segDesc = parsedSegments
@@ -363,7 +363,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     }
   }
 
-  Future<void> _exportVideo() async {
+  Future _exportVideo() async {
     if (_videoPath == null) {
       setState(() => _statusText = 'Eksport qilish uchun avval video tanlang!');
     } else {
@@ -379,8 +379,8 @@ class _StudioHomePageState extends State<StudioHomePage> {
     }
   }
 
-  List<String> _buildVideoFilters() {
-    final List<String> vFilters = [];
+  List _buildVideoFilters() {
+    final vFilters = [];
     if (_speed != 1.0) {
       vFilters.add('setpts=PTS/${_speed.toStringAsFixed(2)}');
     }
@@ -409,7 +409,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     return vFilters;
   }
 
-  Future<void> _exportVideoInternal({required bool useAiSegments}) async {
+  Future _exportVideoInternal({required bool useAiSegments}) async {
     try {
       final dir = await getTemporaryDirectory();
       final ts = DateTime.now().millisecondsSinceEpoch;
@@ -417,7 +417,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
       final vfArg = vFilters.isNotEmpty ? '-vf "${vFilters.join(',')}"' : '';
       final afArg = _speed != 1.0 ? '-af "${_buildAtempoFilter(_speed)}"' : '';
 
-      final List<ClipSegment> segments = (useAiSegments && _aiSegments.isNotEmpty)
+      final segments = (useAiSegments && _aiSegments.isNotEmpty)
           ? _aiSegments
           : [ClipSegment(_trimRange.start / 1000.0, _trimRange.end / 1000.0)];
 
@@ -434,7 +434,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
           setState(() => _statusText = 'FFmpeg xatoligi yuz berdi.');
         }
       } else {
-        final List<String> segFiles = [];
+        final segFiles = [];
         for (int i = 0; i < segments.length; i++) {
           final segOut = '${dir.path}/v8_seg_${ts}_$i.mp4';
           final s = segments[i].start.toStringAsFixed(2);

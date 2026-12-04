@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
@@ -19,10 +20,10 @@ class AIProMontajApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AI Pro Studio v3.5',
+      title: 'AI Pro Studio v8.0',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0A0B0E),
+        scaffoldBackgroundColor: const Color(0xFF08090C),
         colorScheme: const ColorScheme.dark(
           primary: Color(0xFF00E5FF),
           secondary: Color(0xFFFFB300),
@@ -47,23 +48,27 @@ class _StudioHomePageState extends State<StudioHomePage> {
 
   String? _videoPath;
   String? _videoName;
+  String? _musicPath;
+  String? _musicName;
+
   bool _isShorts = true;
   bool _isBusy = false;
   bool _isApiSaved = false;
-  bool _proSharpenZoom = false;
+  bool _proSharpenZoom = true;
+  bool _vignetteOn = false;
   int _activeTab = 0;
 
   double _speed = 1.0;
   double _currentPos = 0.0;
   double _videoDuration = 1.0;
   RangeValues _trimRange = const RangeValues(0.0, 1.0);
+  List> _aiSegments = [];
 
-  String _selectedFilter = 'Original';
+  String _selectedFilter = 'HDR Pro';
   String _selectedTemplate = 'Phonk / Viral Edit';
   String _overlayText = '';
-  final Set<String> _selectedEffects = {'Impact Zoom', 'Motion Blur'};
 
-  String _statusText = 'Studio v3.5 tayyor! Video yuklang va AI AVTO bosing.';
+  String _statusText = 'Studio v8.0 Pro+ tayyor! Video yuklang va ⚡ AI AGENT bosing.';
   String _reportText = '';
 
   final List<String> _templates = [
@@ -72,17 +77,6 @@ class _StudioHomePageState extends State<StudioHomePage> {
     'Retention Shorts (CapCut)',
     'Cinematic VN Style',
     'Blurrr Smooth Velocity',
-  ];
-
-  final List<String> _effects = [
-    'Impact Zoom',
-    'Motion Blur',
-    'Camera Shake',
-    'Flash Transition',
-    'HDR Color Grade',
-    'Speed Ramp',
-    'Vine Boom + Whoosh SFX',
-    'Glow / Neon Edge',
   ];
 
   final Map<String, ColorFilter> _filters = {
@@ -97,6 +91,12 @@ class _StudioHomePageState extends State<StudioHomePage> {
       1.3, 0, 0.2, 0, 0,
       0, 0.9, 0.1, 0, 0,
       0.2, 0, 1.4, 0, 10,
+      0, 0, 0, 1, 0,
+    ]),
+    'Cinematic': const ColorFilter.matrix([
+      1.15, 0, 0, 0, 5,
+      0, 1.05, 0, 0, 0,
+      0, 0, 1.15, 0, 10,
       0, 0, 0, 1, 0,
     ]),
     'Qora-oq': const ColorFilter.matrix([
@@ -185,7 +185,19 @@ class _StudioHomePageState extends State<StudioHomePage> {
         _videoDuration = safeDur;
         _currentPos = 0.0;
         _trimRange = RangeValues(0.0, safeDur);
+        _aiSegments = [];
         _statusText = '📹 Video yuklandi: $_videoName';
+      });
+    }
+  }
+
+  Future<void> _pickMusic() async {
+    final result = await FilePicker.platform.pickFiles(type: FileType.audio);
+    if (result != null && result.files.single.path != null) {
+      setState(() {
+        _musicPath = result.files.single.path;
+        _musicName = result.files.single.name;
+        _statusText = '🎵 Musiqa qo\'shildi: $_musicName';
       });
     }
   }
@@ -216,12 +228,12 @@ class _StudioHomePageState extends State<StudioHomePage> {
   Future<List>> _extractFramesForAI() async {
     final dir = await getTemporaryDirectory();
     final totalSec = _videoDuration / 1000.0;
-    final fractions = [0.15, 0.40, 0.65, 0.85];
+    final fractions = [0.08, 0.24, 0.42, 0.60, 0.78, 0.92];
     final List> parts = [];
 
     for (int i = 0; i < fractions.length; i++) {
       final sec = (totalSec * fractions[i]).toStringAsFixed(2);
-      final framePath = '${dir.path}/ai_frame_$i.jpg';
+      final framePath = '${dir.path}/ai_v8_frame_$i.jpg';
       await FFmpegKit.execute(
         '-y -ss $sec -i "$_videoPath" -frames:v 1 -vf "scale=320:-1" -q:v 6 "$framePath"',
       );
@@ -239,7 +251,7 @@ class _StudioHomePageState extends State<StudioHomePage> {
     return parts;
   }
 
-  Future<void> _runAIAutoMontaj() async {
+  Future<void> _runAIAgent() async {
     final apiKey = _apiController.text.trim();
     if (apiKey.isEmpty) {
       setState(() => _statusText = '❌ Avval tepadagi 🔑 tugmadan API kalitni saqlang!');
@@ -253,13 +265,14 @@ class _StudioHomePageState extends State<StudioHomePage> {
 
     setState(() {
       _isBusy = true;
-      _statusText = '📸 1/3: Videodan kadrlar olinmoqda...';
+      _statusText = '📸 1/3: AI Agent 6 ta kadrni ko\'zdan kechirmoqda...';
       _reportText = '';
+      _aiSegments = [];
     });
 
     try {
       final frameParts = await _extractFramesForAI();
-      setState(() => _statusText = '🧠 2/3: AI videoni ko\'rib tahlil qilmoqda...');
+      setState(() => _statusText = '🧠 2/3: AI Agent Jump-Cut va Pro+ effektlarni tanlamoqda...');
 
       final totalSec = (_videoDuration / 1000.0).toStringAsFixed(1);
       final uri = Uri.parse(
@@ -267,23 +280,27 @@ class _StudioHomePageState extends State<StudioHomePage> {
       );
 
       final prompt = '''
-Sen YouTube Shorts va Reels uchun eng zo'r Pro Video Montajyorsan.
-Senga "$totalSec" soniyalik videoning 4 ta kadri (15%, 40%, 65%, 85% vaqtlardan) yuborildi.
+Sen YouTube Shorts/Reels da millionlik videolar yasaydigan SUPER PRO+ AI Montajyor Agentsan.
+Senga "$totalSec" soniyalik videoning 6 ta kadri yuborildi.
 Shablon: "$_selectedTemplate".
 
-Kadrlar asosida videoni odamlar oxirigacha ko'rishi uchun eng zo'r montaj parametrlarini tanla va FAQAT mana bu JSON formatida javob ber (boshqa hech narsa yozma):
+Videoning zerikarli joylarini olib tashlab, eng qiziq 2 yoki 3 ta qismini (Jump-Cut) tanla va FAQAT mana bu JSON formatida javob ber:
 {
-  "start_sec": 0.0,
-  "end_sec": $totalSec,
+  "segments": [
+    {"start": 0.0, "end": 4.0},
+    {"start": 6.0, "end": 12.0}
+  ],
   "speed": 1.15,
   "filter": "HDR Pro",
   "pro_zoom": true,
-  "summary": "O'zbek tilida nima ko'rganing va nima uchun shu montajni tanlaganing haqida qisqa tahlil"
+  "vignette": true,
+  "viral_title": "O'zbek yoki ingliz tilida qisqa viral sarlavha",
+  "summary": "O'zbek tilida nima ko'rganing va qanday Jump-Cut montaj qilganing haqida tahlil"
 }
 Qoidalar:
-- "filter" faqat shulardan biri bo'lsin: "Original", "HDR Pro", "Phonk Neon", "Qora-oq", "Issiq (Warm)", "Sovuq (Cold)".
-- "speed" 0.75 dan 1.5 gacha bo'lsin.
-- "start_sec" va "end_sec" 0 dan $totalSec gacha bo'lsin (kamida 3 soniya farq bilan).
+- "segments" ichida 1 dan 3 tagacha qism bo'lsin, har biri 0 dan $totalSec gacha (start < end, kamida 2 soniya).
+- "filter" faqat shulardan biri: "Original", "HDR Pro", "Phonk Neon", "Cinematic", "Qora-oq", "Issiq (Warm)", "Sovuq (Cold)".
+- "speed" 0.85 dan 1.45 gacha.
 ''';
 
       final List> allParts = [
@@ -316,33 +333,51 @@ Qoidalar:
         final plan = jsonDecode(jsonStr);
 
         final maxSec = _videoDuration / 1000.0;
-        double sSec = (plan['start_sec'] is num) ? (plan['start_sec'] as num).toDouble() : 0.0;
-        double eSec = (plan['end_sec'] is num) ? (plan['end_sec'] as num).toDouble() : maxSec;
-        double spd = (plan['speed'] is num) ? (plan['speed'] as num).toDouble() : 1.1;
-        String flt = plan['filter']?.toString() ?? 'HDR Pro';
-        bool zoom = plan['pro_zoom'] == true;
-        String summary = plan['summary']?.toString() ?? 'AI tahlili yakunlandi.';
+        final List> parsedSegments = [];
+        if (plan['segments'] is List) {
+          for (final seg in plan['segments']) {
+            if (seg is Map && seg['start'] is num && seg['end'] is num) {
+              double s = (seg['start'] as num).toDouble().clamp(0.0, maxSec);
+              double e = (seg['end'] as num).toDouble().clamp(0.0, maxSec);
+              if (e - s >= 1.0) {
+                parsedSegments.add({'start': s, 'end': e});
+              }
+            }
+          }
+        }
+        if (parsedSegments.isEmpty) {
+          parsedSegments.add({'start': 0.0, 'end': maxSec});
+        }
 
-        sSec = sSec.clamp(0.0, maxSec);
-        eSec = eSec.clamp(sSec + 1.0, maxSec);
-        if (eSec > maxSec) eSec = maxSec;
+        double spd = (plan['speed'] is num) ? (plan['speed'] as num).toDouble() : 1.15;
         spd = spd.clamp(0.5, 2.5);
+        String flt = plan['filter']?.toString() ?? 'HDR Pro';
         if (!_filters.containsKey(flt)) flt = 'HDR Pro';
+        bool zoom = plan['pro_zoom'] == true;
+        bool vig = plan['vignette'] == true;
+        String title = plan['viral_title']?.toString() ?? '';
+        String summary = plan['summary']?.toString() ?? 'AI Agent tahlili tayyor.';
 
         await _setSpeed(spd);
+        final segDesc = parsedSegments
+            .map((e) => '${_formatMs(e['start']! * 1000)}–${_formatMs(e['end']! * 1000)}')
+            .join(' + ');
+
         setState(() {
-          _trimRange = RangeValues(sSec * 1000, eSec * 1000);
+          _aiSegments = parsedSegments;
           _selectedFilter = flt;
           _proSharpenZoom = zoom;
-          _reportText = '🎯 AI Avto-Montaj Tahlili:\n$summary\n\n'
-              '✂️ Kesish: ${_formatMs(sSec * 1000)} — ${_formatMs(eSec * 1000)}\n'
-              '⚡ Tezlik: ${spd.toStringAsFixed(2)}x\n'
-              '🎨 Filtr: $flt\n'
-              '🔍 Pro Zoom + Sharpen: ${zoom ? "Yoqilgan" : "O\'chirilgan"}';
+          _vignetteOn = vig;
+          _reportText = '🔥 Viral Sarlavha: $title\n\n'
+              '🧠 AI Agent Tahlili:\n$summary\n\n'
+              '✂️ Jump-Cut Bo\'laklar: $segDesc\n'
+              '⚡ Tezlik: ${spd.toStringAsFixed(2)}x | 🎨 Filtr: $flt\n'
+              '🔍 Zoom+Sharpen: ${zoom ? "ON" : "OFF"} | 🎞️ Vignette: ${vig ? "ON" : "OFF"}\n'
+              '🎵 Musiqa: ${_musicName ?? "Original ovoz"}';
         });
 
-        setState(() => _statusText = '⚙️ 3/3: FFmpeg tayyor videoni eksport qilmoqda...');
-        await _exportVideoInternal();
+        setState(() => _statusText = '⚙️ 3/3: FFmpeg Jump-Cut + Effektlar + Musiqani yig\'moqda...');
+        await _exportVideoInternal(useAiSegments: true);
       } else {
         setState(() {
           _statusText = '✅ AI javobi olindi (qo\'lda EXPORT bosing).';
@@ -363,68 +398,123 @@ Qoidalar:
     }
     setState(() {
       _isBusy = true;
-      _statusText = '⚙️ FFmpeg videoni montaj qilmoqda...';
+      _statusText = '⚙️ FFmpeg Pro+ montajni yig\'moqda...';
     });
     try {
-      await _exportVideoInternal();
+      await _exportVideoInternal(useAiSegments: false);
     } finally {
       setState(() => _isBusy = false);
     }
   }
 
-  Future<void> _exportVideoInternal() async {
+  List<String> _buildVideoFilters() {
+    final List<String> vFilters = [];
+    if (_speed != 1.0) {
+      vFilters.add('setpts=PTS/${_speed.toStringAsFixed(2)}');
+    }
+    if (_isShorts) {
+      vFilters.add('crop=min(iw\\,ih*9/16):min(ih\\,iw*16/9)');
+    }
+    if (_proSharpenZoom) {
+      vFilters.add('crop=iw*0.92:ih*0.92,unsharp=5:5:0.8:5:5:0.0');
+    }
+    if (_vignetteOn) {
+      vFilters.add('vignette=PI/5');
+    }
+    if (_selectedFilter == 'HDR Pro') {
+      vFilters.add('eq=contrast=1.2:saturation=1.3');
+    } else if (_selectedFilter == 'Phonk Neon') {
+      vFilters.add('eq=contrast=1.25:saturation=1.5:gamma_b=1.2');
+    } else if (_selectedFilter == 'Cinematic') {
+      vFilters.add('eq=contrast=1.15:saturation=1.1:gamma_r=1.05:gamma_b=1.1');
+    } else if (_selectedFilter == 'Qora-oq') {
+      vFilters.add('hue=s=0');
+    } else if (_selectedFilter == 'Issiq (Warm)') {
+      vFilters.add('eq=gamma_r=1.15:gamma_b=0.85');
+    } else if (_selectedFilter == 'Sovuq (Cold)') {
+      vFilters.add('eq=gamma_b=1.2:gamma_r=0.85');
+    }
+    return vFilters;
+  }
+
+  Future<void> _exportVideoInternal({required bool useAiSegments}) async {
     try {
       final dir = await getTemporaryDirectory();
-      final outPath = '${dir.path}/AI_Pro_${DateTime.now().millisecondsSinceEpoch}.mp4';
-
-      final startSec = (_trimRange.start / 1000.0).toStringAsFixed(2);
-      final durationSec = ((_trimRange.end - _trimRange.start) / 1000.0).toStringAsFixed(2);
-
-      final List<String> vFilters = [];
-      if (_speed != 1.0) {
-        vFilters.add('setpts=PTS/${_speed.toStringAsFixed(2)}');
-      }
-      if (_proSharpenZoom) {
-        vFilters.add('crop=iw*0.92:ih*0.92,unsharp=5:5:0.8:5:5:0.0');
-      }
-      if (_selectedFilter == 'HDR Pro') {
-        vFilters.add('eq=contrast=1.2:saturation=1.3');
-      } else if (_selectedFilter == 'Phonk Neon') {
-        vFilters.add('eq=contrast=1.25:saturation=1.5:gamma_b=1.2');
-      } else if (_selectedFilter == 'Qora-oq') {
-        vFilters.add('hue=s=0');
-      } else if (_selectedFilter == 'Issiq (Warm)') {
-        vFilters.add('eq=gamma_r=1.15:gamma_b=0.85');
-      } else if (_selectedFilter == 'Sovuq (Cold)') {
-        vFilters.add('eq=gamma_b=1.2:gamma_r=0.85');
-      }
-
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final vFilters = _buildVideoFilters();
       final vfArg = vFilters.isNotEmpty ? '-vf "${vFilters.join(',')}"' : '';
       final afArg = _speed != 1.0 ? '-af "${_buildAtempoFilter(_speed)}"' : '';
 
-      final cmd = '-y -ss $startSec -t $durationSec -i "$_videoPath" $vfArg $afArg -q:v 4 "$outPath"';
+      final segments = (useAiSegments && _aiSegments.isNotEmpty)
+          ? _aiSegments
+          : [
+              {
+                'start': _trimRange.start / 1000.0,
+                'end': _trimRange.end / 1000.0,
+              }
+            ];
 
-      final session = await FFmpegKit.execute(cmd);
-      final returnCode = await session.getReturnCode();
-
-      if (ReturnCode.isSuccess(returnCode)) {
-        await Gal.putVideo(outPath);
-        setState(() {
-          _statusText = '✅ TAYYOR! Pro-montaj qilingan video Galereyaga saqlandi!';
-        });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('🎉 Tayyor video Galereyaga saqlandi!'),
-              backgroundColor: Colors.green,
-            ),
-          );
+      String combinedPath;
+      if (segments.length == 1) {
+        combinedPath = '${dir.path}/v8_single_$ts.mp4';
+        final s = segments[0]['start']!.toStringAsFixed(2);
+        final d = (segments[0]['end']! - segments[0]['start']!).toStringAsFixed(2);
+        final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$combinedPath"';
+        final session = await FFmpegKit.execute(cmd);
+        if (!ReturnCode.isSuccess(await session.getReturnCode())) {
+          setState(() => _statusText = '❌ FFmpeg xatoligi yuz berdi.');
+          return;
         }
       } else {
-        final logs = await session.getOutput();
-        setState(() {
-          _statusText = '❌ FFmpeg xatoligi: ${logs?.substring(0, logs.length > 140 ? 140 : logs.length)}';
-        });
+        final List<String> segFiles = [];
+        for (int i = 0; i < segments.length; i++) {
+          final segOut = '${dir.path}/v8_seg_${ts}_$i.mp4';
+          final s = segments[i]['start']!.toStringAsFixed(2);
+          final d = (segments[i]['end']! - segments[i]['start']!).toStringAsFixed(2);
+          final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$segOut"';
+          final session = await FFmpegKit.execute(cmd);
+          if (ReturnCode.isSuccess(await session.getReturnCode())) {
+            segFiles.add("file '$segOut'");
+          }
+        }
+        if (segFiles.isEmpty) {
+          setState(() => _statusText = '❌ Jump-Cut bo\'laklarini yig\'ishda xatolik.');
+          return;
+        }
+        final listFile = File('${dir.path}/v8_list_$ts.txt');
+        await listFile.writeAsString(segFiles.join('\n'));
+        combinedPath = '${dir.path}/v8_concat_$ts.mp4';
+        final concatSession = await FFmpegKit.execute(
+          '-y -f concat -safe 0 -i "${listFile.path}" -c copy "$combinedPath"',
+        );
+        if (!ReturnCode.isSuccess(await concatSession.getReturnCode())) {
+          setState(() => _statusText = '❌ Bo\'laklarni ulashda xatolik.');
+          return;
+        }
+      }
+
+      String finalPath = combinedPath;
+      if (_musicPath != null) {
+        finalPath = '${dir.path}/v8_music_$ts.mp4';
+        final musicSession = await FFmpegKit.execute(
+          '-y -i "$combinedPath" -i "$_musicPath" -map 0:v:0 -map 1:a:0 -c:v copy -shortest "$finalPath"',
+        );
+        if (!ReturnCode.isSuccess(await musicSession.getReturnCode())) {
+          finalPath = combinedPath;
+        }
+      }
+
+      await Gal.putVideo(finalPath);
+      setState(() {
+        _statusText = '✅ TAYYOR! v8.0 Pro+ video Galereyaga saqlandi!';
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('🎉 Super Pro+ video Galereyaga saqlandi!'),
+            backgroundColor: Colors.green,
+          ),
+        );
       }
     } catch (e) {
       setState(() => _statusText = '❌ Eksport xatoligi: $e');
@@ -476,9 +566,9 @@ Qoidalar:
         elevation: 0,
         title: const Row(
           children: [
-            Icon(Icons.auto_awesome, color: Color(0xFF00E5FF), size: 20),
-            SizedBox(width: 6),
-            Text('v3.5', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Icon(Icons.auto_awesome, color: Color(0xFFFFB300), size: 20),
+            SizedBox(width: 5),
+            Text('v8.0 Pro+', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
           ],
         ),
         actions: [
@@ -488,20 +578,20 @@ Qoidalar:
             tooltip: 'API Kalit',
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 6),
+            padding: const EdgeInsets.only(right: 5),
             child: ElevatedButton(
-              onPressed: _isBusy ? null : _runAIAutoMontaj,
+              onPressed: _isBusy ? null : _runAIAgent,
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFFFFB300),
                 foregroundColor: Colors.black,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
               ),
-              child: const Text('⚡ AI AVTO', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              child: const Text('⚡ AI AGENT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 10),
+            padding: const EdgeInsets.only(right: 8),
             child: ElevatedButton(
               onPressed: _isBusy ? null : _exportVideo,
               style: ElevatedButton.styleFrom(
@@ -510,7 +600,7 @@ Qoidalar:
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
               ),
-              child: const Text('EXPORT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              child: const Text('EXPORT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
             ),
           ),
         ],
@@ -518,7 +608,7 @@ Qoidalar:
       body: Column(
         children: [
           Container(
-            height: 215,
+            height: 210,
             width: double.infinity,
             color: Colors.black,
             child: hasVideo
@@ -543,11 +633,7 @@ Qoidalar:
                             ),
                             child: Text(
                               _overlayText,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
+                              style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                             ),
                           ),
                         ),
@@ -563,11 +649,7 @@ Qoidalar:
                             color: Color.fromRGBO(0, 0, 0, 0.5),
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(
-                            isPlaying ? Icons.pause : Icons.play_arrow,
-                            color: Colors.white,
-                            size: 34,
-                          ),
+                          child: Icon(isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white, size: 34),
                         ),
                       ),
                     ],
@@ -600,9 +682,7 @@ Qoidalar:
                       min: 0.0,
                       max: _videoDuration,
                       activeColor: const Color(0xFF00E5FF),
-                      onChanged: (val) {
-                        _videoController!.seekTo(Duration(milliseconds: val.toInt()));
-                      },
+                      onChanged: (val) => _videoController!.seekTo(Duration(milliseconds: val.toInt())),
                     ),
                   ),
                   Text(_formatMs(_videoDuration), style: const TextStyle(fontSize: 11, color: Colors.white70)),
@@ -612,31 +692,31 @@ Qoidalar:
 
           Container(
             color: const Color(0xFF141720),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Row(
               children: [
                 GestureDetector(
                   onTap: _pickVideo,
                   child: const Icon(Icons.video_library, color: Color(0xFF00E5FF), size: 22),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     _videoName ?? 'Video tanlanmagan',
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, color: Colors.white70),
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
                   ),
                 ),
                 ChoiceChip(
-                  label: const Text('9:16', style: TextStyle(fontSize: 12)),
+                  label: const Text('9:16', style: TextStyle(fontSize: 11)),
                   selected: _isShorts,
                   onSelected: (_) => setState(() => _isShorts = true),
                   selectedColor: const Color(0xFF00E5FF),
                   labelStyle: TextStyle(color: _isShorts ? Colors.black : Colors.white),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 ChoiceChip(
-                  label: const Text('16:9', style: TextStyle(fontSize: 12)),
+                  label: const Text('16:9', style: TextStyle(fontSize: 11)),
                   selected: !_isShorts,
                   onSelected: (_) => setState(() => _isShorts = false),
                   selectedColor: const Color(0xFF00E5FF),
@@ -682,13 +762,20 @@ Qoidalar:
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('🔍 Pro Zoom + Sharpen (Eksportda)', style: TextStyle(fontSize: 13)),
+                      title: const Text('🔍 Pro Zoom + Sharpen', style: TextStyle(fontSize: 13)),
                       value: _proSharpenZoom,
                       activeColor: const Color(0xFF00E5FF),
                       onChanged: (val) => setState(() => _proSharpenZoom = val),
                     ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('🎞️ Cinematic Vignette', style: TextStyle(fontSize: 13)),
+                      value: _vignetteOn,
+                      activeColor: const Color(0xFFFFB300),
+                      onChanged: (val) => setState(() => _vignetteOn = val),
+                    ),
                   ] else if (_activeTab == 1) ...[
-                    const Text('🎨 Jonli Rang Filtrlari', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('🎨 Pro+ Rang Filtrlari (Eksportda ishlaydi)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -704,30 +791,30 @@ Qoidalar:
                         );
                       }).toList(),
                     ),
-                    const SizedBox(height: 14),
-                    const Text('✨ Effektlar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _effects.map((ef) {
-                        final selected = _selectedEffects.contains(ef);
-                        return FilterChip(
-                          label: Text(ef),
-                          selected: selected,
-                          onSelected: (val) {
-                            setState(() {
-                              val ? _selectedEffects.add(ef) : _selectedEffects.remove(ef);
-                            });
-                          },
-                          selectedColor: const Color(0xFFFFB300),
-                          labelStyle: TextStyle(color: selected ? Colors.black : Colors.white),
-                        );
-                      }).toList(),
-                    ),
                   ] else if (_activeTab == 2) ...[
-                    const Text('🔤 Videoga Matn Qo\'shish', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('🎵 Fon Musiqasi (Phonk / MP3)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      onPressed: _pickMusic,
+                      icon: const Icon(Icons.music_note),
+                      label: Text(_musicName ?? 'Telefondan musiqa (MP3) tanlash'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF1A1E29),
+                        foregroundColor: const Color(0xFF00E5FF),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                    ),
+                    if (_musicPath != null)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _musicPath = null;
+                          _musicName = null;
+                        }),
+                        child: const Text('Musiqani olib tashlash', style: TextStyle(color: Colors.redAccent)),
+                      ),
+                    const SizedBox(height: 12),
+                    const Text('🔤 Matn (Preview)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    const SizedBox(height: 8),
                     TextField(
                       controller: _overlayTextController,
                       onChanged: (val) => setState(() => _overlayText = val),
@@ -739,7 +826,7 @@ Qoidalar:
                       ),
                     ),
                   ] else if (_activeTab == 3) ...[
-                    const Text('🎬 Pro Shablonlar (AI uslubi)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text('🎬 AI Agent Uslubi (Shablonlar)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -771,7 +858,7 @@ Qoidalar:
                       decoration: BoxDecoration(
                         color: const Color(0xFF151821),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color.fromRGBO(0, 229, 255, 0.35)),
+                        border: Border.all(color: const Color.fromRGBO(255, 179, 0, 0.45)),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -779,12 +866,12 @@ Qoidalar:
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('🧠 AI Vision Tahlili', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E5FF))),
+                              const Text('⚡ AI Agent Hisoboti', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFFB300))),
                               IconButton(
                                 onPressed: () {
                                   Clipboard.setData(ClipboardData(text: _reportText));
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Tahlil nusxalandi!')),
+                                    const SnackBar(content: Text('Hisobot nusxalandi!')),
                                   );
                                 },
                                 icon: const Icon(Icons.copy, size: 18, color: Colors.white70),
@@ -792,7 +879,7 @@ Qoidalar:
                             ],
                           ),
                           const Divider(color: Colors.white12),
-                          Text(_reportText, style: const TextStyle(fontSize: 14, height: 1.5)),
+                          Text(_reportText, style: const TextStyle(fontSize: 13.5, height: 1.5)),
                         ],
                       ),
                     ),
@@ -811,8 +898,8 @@ Qoidalar:
             onTap: (i) => setState(() => _activeTab = i),
             items: const [
               BottomNavigationBarItem(icon: Icon(Icons.content_cut), label: 'Kesish'),
-              BottomNavigationBarItem(icon: Icon(Icons.auto_fix_high), label: 'Filtr/Effekt'),
-              BottomNavigationBarItem(icon: Icon(Icons.text_fields), label: 'Matn'),
+              BottomNavigationBarItem(icon: Icon(Icons.auto_fix_high), label: 'Filtr'),
+              BottomNavigationBarItem(icon: Icon(Icons.music_note), label: 'Musiqa'),
               BottomNavigationBarItem(icon: Icon(Icons.dashboard_customize), label: 'Shablon'),
             ],
           ),

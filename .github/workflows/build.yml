@@ -27,7 +27,8 @@ jobs:
           flutter create --org com.adham.aimontaj --project-name ai_pro_montaj app
           cp main.dart app/lib/main.dart
           cd app
-          flutter pub add image_picker http
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          flutter pub add image_picker http shared_preferences video_player
           flutter build apk --release
 
       - name: Upload APK

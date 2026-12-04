@@ -345,9 +345,11 @@ Qoidalar:
         String summary = plan['summary']?.toString() ?? 'AI Agent tahlili tayyor.';
 
         await _setSpeed(spd);
-        final segDesc = parsedSegments
-            .map((e) => '${_formatMs(e['start']! * 1000)}–${_formatMs(e['end']! * 1000)}')
-            .join(' + ');
+        final segDesc = parsedSegments.map((e) {
+          final startMs = (e['start'] ?? 0.0) * 1000;
+          final endMs = (e['end'] ?? 0.0) * 1000;
+          return "${_formatMs(startMs)}–${_formatMs(endMs)}";
+        }).join(' + ');
 
         setState(() {
           _aiSegments = parsedSegments;
@@ -442,8 +444,10 @@ Qoidalar:
       String finalPath;
       if (segments.length == 1) {
         finalPath = '${dir.path}/v8_single_$ts.mp4';
-        final s = segments[0]['start']!.toStringAsFixed(2);
-        final d = (segments[0]['end']! - segments[0]['start']!).toStringAsFixed(2);
+        final sVal = segments[0]['start'] ?? 0.0;
+        final eVal = segments[0]['end'] ?? 1.0;
+        final s = sVal.toStringAsFixed(2);
+        final d = (eVal - sVal).toStringAsFixed(2);
         final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$finalPath"';
         final session = await FFmpegKit.execute(cmd);
         if (!ReturnCode.isSuccess(await session.getReturnCode())) {
@@ -454,8 +458,10 @@ Qoidalar:
         final List<String> segFiles = [];
         for (int i = 0; i < segments.length; i++) {
           final segOut = '${dir.path}/v8_seg_${ts}_$i.mp4';
-          final s = segments[i]['start']!.toStringAsFixed(2);
-          final d = (segments[i]['end']! - segments[i]['start']!).toStringAsFixed(2);
+          final sVal = segments[i]['start'] ?? 0.0;
+          final eVal = segments[i]['end'] ?? 1.0;
+          final s = sVal.toStringAsFixed(2);
+          final d = (eVal - sVal).toStringAsFixed(2);
           final cmd = '-y -ss $s -t $d -i "$_videoPath" $vfArg $afArg -q:v 4 "$segOut"';
           final session = await FFmpegKit.execute(cmd);
           if (ReturnCode.isSuccess(await session.getReturnCode())) {
